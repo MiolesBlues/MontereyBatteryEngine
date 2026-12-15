@@ -1,3 +1,7 @@
+# Monterey Battery Engine v0.2.7 — compatibility inventory
+
+No new hardware protocols; v0.2.7 adds native event bridge source and direct snapshot publication. The 13 existing providers are unchanged.
+
 # Monterey Battery Engine v0.2.6 — compatibility inventory
 
 No new hardware protocols in v0.2.6. AAP fallback confirmed on Windows v0.2.5; live AAP still unverified.

@@ -237,8 +237,8 @@ static class Program
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();VendorHeadsets.SelfTest();AppleAap.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset, gamepad, vendor RFCOMM and Apple AAP fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--apple-aap] [--aap-trace] [--vendor-headsets] [--samsung-buds] [--sony-headsets] [--vendor-trace] [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();VendorHeadsets.SelfTest();AppleAap.SelfTest();SnapshotPublisher.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset, gamepad, vendor RFCOMM, Apple AAP and snapshot publication fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--publish-snapshot] [--apple-aap] [--aap-trace] [--vendor-headsets] [--samsung-buds] [--sony-headsets] [--vendor-trace] [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -264,12 +264,21 @@ static class Program
         if(args.Contains("--history-file") && (!smart||string.IsNullOrWhiteSpace(Opt("--history-file")))){Console.Error.WriteLine("--history-file requires --smart and a path");return 2;}
         var historyPath=Opt("--history-file")??ProviderHistory.DefaultPath;
         if(args.Contains("--history-file") && cacheSeconds>0){Console.Error.WriteLine("Custom history paths cannot be combined with snapshot cache");return 2;}
+        bool publishSnapshot=args.Contains("--publish-snapshot");
+        if(publishSnapshot && cacheSeconds>0){Console.Error.WriteLine("--publish-snapshot requires live scans; omit --cache-seconds");return 2;}
+        FileStream? publicationLock=null;
+        if(publishSnapshot){
+            try{publicationLock=await EngineLock.Acquire(SnapshotPublisher.DefaultPath+".lock",TimeSpan.FromSeconds(30));}
+            catch(Exception e){Console.Error.WriteLine("Cannot acquire publication lock: "+e.Message);return 1;}
+            if(publicationLock==null){Console.Error.WriteLine("Snapshot writer busy; previous snapshot preserved");return 3;}
+        }
+        using var publicationLease=publicationLock;
         FileStream? scanLock;
         try{scanLock=await EngineLock.Acquire(Path.Combine(Path.GetDirectoryName(ProviderHistory.DefaultPath)!,"scan.lock"),TimeSpan.FromSeconds(30));}
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.6",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets"),args.Contains("--apple-aap")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.7",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets"),args.Contains("--apple-aap")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -432,16 +441,21 @@ static class Program
         for(int i=0;i<devices.Count;i++)devices[i]=DeviceClassification.Apply(devices[i]);
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         var observedAt=DateTimeOffset.UtcNow;
+        string output;
         if(perf==null){
             var diagnostics=errors.ToArray();
-            var output=JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,diagnostics),EngineJson.Default.EngineSnapshot);
+            output=JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,diagnostics),EngineJson.Default.EngineSnapshot);
             if(cacheSeconds>0){
                 if(diagnostics.Length==0 && devices.All(d=>d.Connected!=true||d.Reading!=null))SnapshotCache.TryWrite(cacheKey,output);
                 output=SnapshotCache.Mark(output,false,0);
             }
-            Console.WriteLine(output);
         }
-        else Console.WriteLine(JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,errors.ToArray(),perf.Report(skipBle?"off":(scanPassive?"passive":"active")+(adaptive&&!fullScanStarted?"-adaptive":""),skipBle?0:seconds,ads.Length)),EngineJson.Default.EngineSnapshot));
+        else output=JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,errors.ToArray(),perf.Report(skipBle?"off":(scanPassive?"passive":"active")+(adaptive&&!fullScanStarted?"-adaptive":""),skipBle?0:seconds,ads.Length)),EngineJson.Default.EngineSnapshot);
+        if(publishSnapshot){
+            try{SnapshotPublisher.Publish(SnapshotPublisher.DefaultPath,output);}
+            catch(Exception e){Console.Error.WriteLine("Snapshot publication failed; previous snapshot preserved: "+e.Message);return 1;}
+        }
+        if(!publishSnapshot)Console.WriteLine(output);
         return 0;
     }
 }

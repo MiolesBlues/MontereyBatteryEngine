@@ -1,3 +1,29 @@
+# Monterey Battery Engine v0.2.7 — native event bridge integration kit
+
+The PowerShell scheduled refresh from v0.2.6 can briefly display a console even with `-WindowStyle Hidden`. This release adds an optional native C++ integration module and a direct snapshot publication command to the existing C# engine. No provider algorithms or JSON schema changed. No service, task, resident executable, or driver is installed by building this package.
+
+## Build and validate the engine
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --usb-headsets --gamepads --vendor-headsets --publish-snapshot
+Get-Content "$env:LOCALAPPDATA\MontereyBatteryEngine\batteries.json"
+```
+
+`--publish-snapshot` performs a live scan and writes the result directly to `%LOCALAPPDATA%\MontereyBatteryEngine\batteries.json`. It does not emit a duplicate JSON to stdout. Exit code 0 means successful publication, not that every device returned a reading. The previous snapshot is retained if serialization or replacement fails; unavailable readings in a successful scan remain unavailable. A publication lock is taken before the engine scan lock, matching the ordering of the v0.2.6 PowerShell writer. `--cache-seconds` must be omitted (or zero) with publication. Read with sharing including FILE_SHARE_DELETE, and close reader handles promptly. Snapshot publication fixtures test first write, overwrite, and rejection of an invalid document.
+
+## Native bridge
+
+`native/BatteryEventBridge.hpp` and `native/BatteryEventBridge.cpp` build as an optional C++17 static library with MSVC, Windows 10/11 SDK C++/WinRT headers, cfgmgr32.lib and windowsapp.lib. No independent background executable is included. See `native/INTEGRATION.md` for the host lifecycle and build instructions. The bridge subscribes to paired Classic and LE association endpoints, tracks `System.Devices.Aep.IsConnected`, uses CM_Register_Notification for HID/USB interface arrival/removal, and accepts resume and unlock messages from the existing host. A 60-second default fallback handles missed events and changing battery levels. Requests are debounced and serialized; events arriving during a running scan schedule a follow-up. It launches the existing engine with `CreateProcessW` and `CREATE_NO_WINDOW`, without PowerShell or cmd. The Core UI thread is not blocked by scans. On Core shutdown the worker stops; an already running finite engine process may finish its atomic publication. Experimental providers are opt-in, and Sony Enhanced is never activated automatically. If a WinRT watcher stops, periodic fallback remains; the status exposes watcher availability. It does not automatically restart a stopped watcher in this version.
+
+The actual Monterey Core source was not available in the authoring workspace. This is an integration-ready source kit, NOT an integrated Core release. Windows compilation and physical event delivery are untested. Keep the existing task only until the replacement is ready; to stop its flashing now remove it explicitly with the command below (automatic refresh will pause until Core integration). Do not run both automatic refresh mechanisms concurrently.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Remove
+```
+
+---
+
 # Monterey Battery Engine v0.2.6 — scheduled refresh and event hints
 
 Based on v0.2.5, which compiled and passed all fixtures on the user's Windows PC. AAP transport was not present; BLE fallback was observed. No provider algorithms changed in this version. All vendor flags remain optional. No service, resident custom process, driver or WMI permanent consumer is installed.
