@@ -16,6 +16,22 @@ static class Program
     record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
     record AppleBinding(string Model,string Address);
+    record ScanPlan(string[] Targets,string[] KnownAddresses,string? BoundAddress,string? BoundModel);
+    static bool ScanSatisfied(ScanPlan plan,Advertisement[] ads){
+        var known=plan.KnownAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var target in plan.Targets){
+            if(ads.Any(a=>a.Address==target))continue;
+            if(target==plan.BoundAddress && plan.BoundModel!=null && ads.Count(a=>a.Reading.Source=="apple-ble" && a.Reading.Model==plan.BoundModel && !known.Contains(a.Address))==1)continue;
+            return false;
+        }
+        return true;
+    }
+    static void AdaptiveSelfTest(){
+        var plan=new ScanPlan(new[]{"ABCDEF123456"},new[]{"ABCDEF123456"},"ABCDEF123456","202D");
+        var r=new Reading("apple-ble",new[]{new Cell("main",20,null,10)},"advertisement","202D");
+        Advertisement A(string addr)=>new(addr,r,DateTimeOffset.UtcNow);
+        if(ScanSatisfied(plan,Array.Empty<Advertisement>()) || !ScanSatisfied(plan,new[]{A("112233445566")}) || ScanSatisfied(plan,new[]{A("112233445566"),A("112233445577")}) || !ScanSatisfied(plan,new[]{A("ABCDEF123456")}))throw new Exception("Adaptive scan fixture failed");
+    }
     static string BindingPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MontereyBatteryEngine","apple-binding.json");
     static bool ValidBinding(AppleBinding? b) => b!=null && b.Model!=null && Regex.IsMatch(b.Model,"^[0-9A-F]{4}$") && b.Address!=null && Address(b.Address)==b.Address;
     static AppleBinding? LoadBinding(){
@@ -71,7 +87,7 @@ static class Program
             return cells.Count>0?new("gatt-bas",cells.ToArray(),"paired-address"):null;
         }catch(Exception e){errors.Enqueue($"GATT {ep.Name}: {e.Message}");return null;}
     }
-    static async Task<Advertisement[]> Scan(int seconds,bool passive,Perf? perf)
+    static async Task<Advertisement[]> Scan(int seconds,bool passive,Perf? perf,Task<ScanPlan>? planTask)
     {
         var found=new ConcurrentDictionary<string,Advertisement>();
         var watcher=new BluetoothLEAdvertisementWatcher{ScanningMode=passive?BluetoothLEScanningMode.Passive:BluetoothLEScanningMode.Active};
@@ -83,7 +99,20 @@ static class Program
         }catch(Exception ex){errors.Enqueue($"BLE packet: {ex.Message}");}}
         void Stopped(BluetoothLEAdvertisementWatcher _,BluetoothLEAdvertisementWatcherStoppedEventArgs e){if(e.Error!=BluetoothError.Success)errors.Enqueue($"BLE stopped: {e.Error}");}
         watcher.Received+=Receive;watcher.Stopped+=Stopped;
-        try{watcher.Start();await Task.Delay(TimeSpan.FromSeconds(seconds));}
+        try{
+            watcher.Start();
+            var clock=Stopwatch.StartNew();
+            if(planTask==null)await Task.Delay(TimeSpan.FromSeconds(seconds));
+            else{
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                while(clock.Elapsed.TotalSeconds<seconds){
+                    if(planTask.IsCompletedSuccessfully && ScanSatisfied(planTask.Result,found.Values.ToArray()))break;
+                    var left=TimeSpan.FromSeconds(seconds)-clock.Elapsed;
+                    if(left<=TimeSpan.Zero)break;
+                    await Task.Delay(left<TimeSpan.FromMilliseconds(200)?left:TimeSpan.FromMilliseconds(200));
+                }
+            }
+        }
         catch(Exception e){errors.Enqueue($"BLE scan: {e.Message}");}
         finally{watcher.Stop();watcher.Received-=Receive;watcher.Stopped-=Stopped;}
         return found.Values.ToArray();
@@ -152,8 +181,8 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();Console.WriteLine("Parser, identity and binding fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive and cache fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -169,9 +198,17 @@ static class Program
         }
         if(!explicitBinding&&!ignore&&LoadBinding() is AppleBinding saved){model=saved.Model;appleDevice=saved.Address;}
         int seconds=5;if(Opt("--scan-seconds") is string t && (!int.TryParse(t,out seconds)||seconds<1||seconds>30)){Console.Error.WriteLine("--scan-seconds must be 1..30");return 2;}
-        var perf=args.Contains("--profile")?new Perf():null;
+        bool adaptive=args.Contains("--adaptive");
+        bool profile=args.Contains("--profile");
+        int cacheSeconds=0;
+        if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
+        if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
+        var cacheKey=JsonSerializer.Serialize(new{version="0.1.5",seconds,adaptive,model,appleDevice,noBle=args.Contains("--no-ble"),noGatt=args.Contains("--no-gatt"),passive=args.Contains("--passive-ble"),connectedOnly=args.Contains("--connected-only")},json);
+        if(cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
+        var perf=profile?new Perf():null;
+        var scanPlan=adaptive?new TaskCompletionSource<ScanPlan>(TaskCreationOptions.RunContinuationsAsynchronously):null;
         var devices=new List<Device>();var local=Native.Laptop();if(local!=null)devices.Add(new("system:battery","Computer","computer",true,"reported",local,Array.Empty<Reading>()));
-        var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Timed("ble",()=>Scan(seconds,args.Contains("--passive-ble"),perf),perf);
+        var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Timed("ble",()=>Scan(seconds,args.Contains("--passive-ble"),perf,scanPlan?.Task),perf);
         var inventory=await Task.WhenAll(Timed("inventoryClassic",()=>Endpoints(false),perf),Timed("inventoryLE",()=>Endpoints(true),perf));
         var phase=Stopwatch.StartNew();
         var pnp=Native.BluetoothProperties(out var nativeContainers);
@@ -185,6 +222,13 @@ static class Program
         try{await Task.WhenAll(pending.Values).WaitAsync(TimeSpan.FromSeconds(8));}catch(TimeoutException){errors.Enqueue("GATT deadline reached; incomplete reads ignored");}
         perf?.Mark("gattWait",phase.Elapsed.TotalMilliseconds);
         if(perf!=null){perf.GattRequested=groups.Count(g=>g.Any(e=>e.LE&&e.Connected==true)&&!args.Contains("--no-gatt"));perf.GattIncomplete=pending.Values.Count(t=>!t.IsCompleted);}
+        if(scanPlan!=null){
+            var targets=groups.Where(g=>g.Any(e=>e.Connected!=false) &&
+                ((!pnp.ContainsKey(g.Key) && !(pending[g.Key].IsCompletedSuccessfully && pending[g.Key].Result!=null)) ||
+                (g.Key==appleDevice && g.Any(e=>e.Connected==true))))
+                .Select(g=>g.Key).ToArray();
+            scanPlan.TrySetResult(new(targets,groups.Select(g=>g.Key).ToArray(),appleDevice,model));
+        }
         var ads=await scan;
         phase.Restart();
         var bluetooth=new List<Device>();
@@ -214,8 +258,16 @@ static class Program
         perf?.Mark("controllers",phase.Elapsed.TotalMilliseconds);
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         var observedAt=DateTimeOffset.UtcNow;
-        if(perf==null)Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray()},json));
-        else Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray(),performance=perf.Report(args.Contains("--no-ble")?"off":args.Contains("--passive-ble")?"passive":"active",seconds,ads.Length)},json));
+        if(perf==null){
+            var diagnostics=errors.ToArray();
+            var output=JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics},json);
+            if(cacheSeconds>0){
+                if(diagnostics.Length==0)SnapshotCache.TryWrite(cacheKey,output);
+                output=SnapshotCache.Mark(output,false,0);
+            }
+            Console.WriteLine(output);
+        }
+        else Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray(),performance=perf.Report(args.Contains("--no-ble")?"off":(args.Contains("--passive-ble")?"passive":"active")+(adaptive?"-adaptive":""),seconds,ads.Length)},json));
         return 0;
     }
 }

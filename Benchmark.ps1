@@ -11,7 +11,10 @@ $modes = @(
     @{Name='active-1'; Args='--scan-seconds 1'},
     @{Name='passive-5'; Args='--scan-seconds 5 --passive-ble'},
     @{Name='no-ble'; Args='--no-ble'},
-    @{Name='no-gatt'; Args='--scan-seconds 5 --no-gatt'}
+    @{Name='no-gatt'; Args='--scan-seconds 5 --no-gatt'},
+    @{Name='adaptive-5'; Args='--scan-seconds 5 --adaptive'},
+    @{Name='passive-1'; Args='--scan-seconds 1 --passive-ble'},
+    @{Name='passive-adaptive'; Args='--scan-seconds 5 --adaptive --passive-ble'}
 )
 $folder = Join-Path $PSScriptRoot ('benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
