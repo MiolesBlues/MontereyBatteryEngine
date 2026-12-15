@@ -22,9 +22,10 @@ static class Native
         if(!GetSystemPowerStatus(out var p) || p.Flag==255 || (p.Flag&128)!=0 || p.Percent>100)return null;
         return new("system-power",new[]{new Cell("main",p.Percent,(p.Flag&8)!=0,1)},"local");
     }
-    public static Dictionary<string,Reading> BluetoothProperties()
+    public static Dictionary<string,Reading> BluetoothProperties(out Dictionary<string,HashSet<Guid>> containers)
     {
         var result=new Dictionary<string,Reading>(StringComparer.OrdinalIgnoreCase);
+        containers=new(StringComparer.OrdinalIgnoreCase);
         const uint Present=0x100;
         if(CM_Get_Device_ID_List_SizeW(out uint len,null,Present)!=0 || len==0)return result;
         var chars=new char[len];
@@ -35,9 +36,18 @@ static class Native
             if(!id.StartsWith("BTH",StringComparison.OrdinalIgnoreCase))continue;
             var matches=Regex.Matches(id,@"(?:DEV_|BLUETOOTHDEVICE_|&)([0-9A-F]{12})(?=[\\_&]|$)",RegexOptions.IgnoreCase);
             if(matches.Count==0 || CM_Locate_DevNodeW(out uint node,id,0)!=0)continue;
+            string address=matches[^1].Groups[1].Value.ToUpperInvariant();
+            // Collect identities even when Windows has no battery property.
+            var cid=Prop(node,new("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C",2),0x0D); // DEVPROP_TYPE_GUID
+            if(cid is {Length:16}){
+                var container=new Guid(cid);
+                if(Identity.Valid(container)){
+                    if(!containers.TryGetValue(address,out var ids))containers[address]=ids=new();
+                    ids.Add(container);
+                }
+            }
             var b=Prop(node,new("104EA319-6EE2-4701-BD47-8DDBF425BBE5",2),3); // DEVPROP_TYPE_BYTE
             if(b is not {Length:1} || b[0]>100)continue;
-            string address=matches[^1].Groups[1].Value.ToUpperInvariant();
             if(!candidates.TryGetValue(address,out var vals))candidates[address]=vals=new();
             vals.Add(b[0]);
         }

@@ -11,8 +11,8 @@ using Monterey.Batteries;
 
 static class Program
 {
-    record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected);
-    record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives);
+    record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId);
+    record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
     static readonly ConcurrentQueue<string> errors=new();
     static readonly JsonSerializerOptions json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true};
@@ -22,10 +22,10 @@ static class Program
     {
         try{
             string selector=le?BluetoothLEDevice.GetDeviceSelectorFromPairingState(true):BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-            string[] props={"System.Devices.Aep.DeviceAddress","System.Devices.Aep.IsConnected"};
+            string[] props={"System.Devices.Aep.DeviceAddress","System.Devices.Aep.IsConnected","System.Devices.Aep.ContainerId"};
             var all=await DeviceInformation.FindAllAsync(selector,props,DeviceInformationKind.AssociationEndpoint);
             var list=new List<Endpoint>();
-            foreach(var d in all){d.Properties.TryGetValue(props[0],out var a);d.Properties.TryGetValue(props[1],out var c);var addr=Address(a as string);if(addr!=null)list.Add(new(d.Id,d.Name,addr,le,c is bool b?b:null));}
+            foreach(var d in all){d.Properties.TryGetValue(props[0],out var a);d.Properties.TryGetValue(props[1],out var c);d.Properties.TryGetValue(props[2],out var cid);var addr=Address(a as string);if(addr!=null)list.Add(new(d.Id,d.Name,addr,le,c is bool b?b:null,Identity.Parse(cid)));}
             return list;
         }catch(Exception e){errors.Enqueue($"inventory {(le?"LE":"classic")}: {e.Message}");return new();}
     }
@@ -79,9 +79,34 @@ static class Program
         }catch(Exception e){errors.Enqueue($"controller: {e.Message}");}}}catch(Exception e){errors.Enqueue($"controllers: {e.Message}");}
         return list.ToArray();
     }
+    static Reading[] OrderReads(IEnumerable<Reading> reads) => reads
+        .GroupBy(r=>JsonSerializer.Serialize(r),StringComparer.Ordinal).Select(g=>g.First())
+        .OrderBy(r=>r.Identity.Contains("unverified"))
+        .ThenByDescending(r=>r.Cells.Any(c=>c.Part is "left" or "right" or "case"))
+        .ThenBy(r=>r.Source switch{"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3})
+        .ToArray();
+    static Device[] MergeBluetooth(IEnumerable<Device> endpoints) => endpoints.GroupBy(d=>d.Id).Select(g=>{
+        bool? connected=g.Any(e=>e.Connected==true)?true:g.All(e=>e.Connected==false)?false:null;
+        var readings=g.Where(e=>e.Connected!=false).SelectMany(e=>e.Reading is Reading r?new[]{r}.Concat(e.Alternatives):e.Alternatives);
+        var ordered=connected==false?Array.Empty<Reading>():OrderReads(readings);
+        var main=ordered.FirstOrDefault();
+        var first=g.OrderByDescending(e=>e.Connected==true).ThenBy(e=>e.Name,StringComparer.Ordinal).First();
+        return first with {Connected=connected,Status=connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",Reading=main,Alternatives=ordered.Skip(1).ToArray(),Addresses=g.SelectMany(e=>e.Addresses??Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a,StringComparer.Ordinal).ToArray()};
+    }).ToArray();
+    static void MergeSelfTest(){
+        Guid cid=Guid.Parse("11111111-1111-4111-8111-111111111111");
+        Reading p60=new("windows-pnp",new[]{new Cell("main",60,null,0)},"paired-address");
+        Reading p58=new("windows-pnp",new[]{new Cell("main",58,null,0)},"paired-address");
+        Reading g58=new("gatt-bas",new[]{new Cell("main",58,null,1)},"paired-address");
+        Device A(string addr,bool connected,Reading? r,params Reading[] alternatives)=>new(Identity.Key(addr,cid),"Phone","bluetooth",connected,"reported",r,alternatives,new[]{addr},cid);
+        var merged=MergeBluetooth(new[]{A("020000000002",true,p60),A("020000000003",true,g58,p58)});
+        if(merged.Length!=1||merged[0].Addresses?.Length!=2||merged[0].Reading?.Source!="gatt-bas"||merged[0].Reading?.Cells[0].Percent!=58||merged[0].Alternatives.Length!=2)throw new Exception("Merge fixture: phone");
+        var disconnected=MergeBluetooth(new[]{A("020000000002",false,p60),A("020000000003",false,g58)});
+        if(disconnected[0].Reading!=null||disconnected[0].Connected!=false)throw new Exception("Merge fixture: disconnected");
+    }
     static async Task<int> Main(string[] args)
     {
-        if(args.Contains("--self-test")){Protocol.SelfTest();Console.WriteLine("Parser fixtures passed");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();Console.WriteLine("Parser and identity fixtures passed");return 0;}
         if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--apple-model 202D --apple-device 020000000001] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
@@ -90,7 +115,7 @@ static class Program
         var devices=new List<Device>();var local=Native.Laptop();if(local!=null)devices.Add(new("system:battery","Computer","computer",true,"reported",local,Array.Empty<Reading>()));
         var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Scan(seconds);
         var inventory=await Task.WhenAll(Endpoints(false),Endpoints(true));
-        var pnp=Native.BluetoothProperties();
+        var pnp=Native.BluetoothProperties(out var nativeContainers);
         var groups=inventory.SelectMany(x=>x).GroupBy(x=>x.Address).ToArray();
         var pending=groups.ToDictionary(g=>g.Key,g=>{
             var ep=g.FirstOrDefault(e=>e.LE&&e.Connected==true);
@@ -98,7 +123,9 @@ static class Program
         });
         try{await Task.WhenAll(pending.Values).WaitAsync(TimeSpan.FromSeconds(8));}catch(TimeoutException){errors.Enqueue("GATT deadline reached; incomplete reads ignored");}
         var ads=await scan;
+        var bluetooth=new List<Device>();
         foreach(var g in groups){
+            var cid=Identity.Resolve(g.Key,nativeContainers.TryGetValue(g.Key,out var ids)?ids.AsEnumerable():Array.Empty<Guid>(),g.Where(e=>e.ContainerId.HasValue).Select(e=>e.ContainerId!.Value),errors.Enqueue);
             bool? connected=g.Any(e=>e.Connected==true)?true:g.All(e=>e.Connected==false)?false:null;
             var reads=new List<Reading>();
             if(connected!=false){
@@ -112,12 +139,13 @@ static class Program
                 }
             }
             // Prefer specific component reports; otherwise GATT, Windows PnP, then BLE.
-            var ordered=reads.OrderByDescending(r=>r.Cells.Any(c=>c.Part is "left" or "right" or "case")).ThenBy(r=>r.Source switch{"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3}).ToArray();
+            var ordered=OrderReads(reads);
             var main=ordered.FirstOrDefault();var name=g.Select(e=>e.Name).FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n))??"Bluetooth device";
-            devices.Add(new("bluetooth:"+g.Key,name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray()));
+            bluetooth.Add(new(Identity.Key(g.Key,cid),name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray(),new[]{g.Key},cid));
         }
+        devices.AddRange(MergeBluetooth(bluetooth));
         devices.AddRange(Controllers());
-        Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=1,observedAt=DateTimeOffset.UtcNow,devices,diagnostics=errors.ToArray()},json));
+        Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt=DateTimeOffset.UtcNow,devices,diagnostics=errors.ToArray()},json));
         return 0;
     }
 }
