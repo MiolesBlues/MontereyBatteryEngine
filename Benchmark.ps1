@@ -3,12 +3,13 @@ param(
     [ValidateRange(15,300)][int]$TimeoutSeconds = 60,
     [switch]$BuildComparison,
     [switch]$SmartComparison,
+    [switch]$HybridComparison,
     [string]$BaselineFolder
 )
 $ErrorActionPreference = 'Stop'
-if ($SmartComparison -and ($BuildComparison -or $BaselineFolder)) { throw 'SmartComparison must be used alone.' }
+if (($SmartComparison -or $HybridComparison) -and ($BuildComparison -or $BaselineFolder -or ($SmartComparison -and $HybridComparison))) { throw 'Choose one comparison mode.' }
 $exe = Join-Path $PSScriptRoot 'publish\BatteryEngine.exe'
-if (-not $SmartComparison -and -not $BaselineFolder -and -not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
+if (-not $SmartComparison -and -not $HybridComparison -and -not $BaselineFolder -and -not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
 $modes = @(
     @{Name='active-5'; Args='--scan-seconds 5'},
     @{Name='active-3'; Args='--scan-seconds 3'},
@@ -44,7 +45,7 @@ if ($BuildComparison) {
 }
 $folder = Join-Path $PSScriptRoot ('benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
-if ($SmartComparison) {
+if ($SmartComparison -or $HybridComparison) {
     $r2r = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
     if (-not (Test-Path -LiteralPath $r2r)) { throw 'Run BuildReadyToRun.ps1 first.' }
     $history = Join-Path $folder 'provider-history.json'
@@ -52,6 +53,10 @@ if ($SmartComparison) {
         @{Name='balanced'; Args='--balanced --scan-seconds 5'; Exe=$r2r},
         @{Name='smart'; Args=('--smart --scan-seconds 5 --history-file "' + $history + '"'); Exe=$r2r}
     )
+    if ($HybridComparison) {
+        $hybridHistory = Join-Path $folder 'hybrid-history.json'
+        $modes += @{Name='hybrid'; Args=('--hybrid --scan-seconds 5 --history-file "' + $hybridHistory + '"'); Exe=$r2r}
+    }
 }
 $rows = @()
 for ($run=1; $run -le $Runs; $run++) {
@@ -115,6 +120,10 @@ for ($run=1; $run -le $Runs; $run++) {
             GattRequested=$doc.performance.gattRequested; ScanMode=$doc.performance.scanMode
             GattSkipped=$doc.performance.providerPolicy.gattSkipped; BleSkipped=$doc.performance.providerPolicy.bleSkipped
             FullDiscovery=$doc.performance.providerPolicy.fullDiscovery; BleReason=$doc.performance.providerPolicy.bleReason
+            EarlyBle=$doc.performance.providerPolicy.earlyBle
+            ConnectedCount=$(if ($ok) { @($doc.devices | Where-Object { $_.connected -eq $true }).Count })
+            MissingConnected=$(if ($ok) { @($doc.devices | Where-Object { $_.connected -eq $true -and $null -eq $_.reading } | ForEach-Object { $_.id }) -join ' | ' })
+            Complete=$(if ($ok) { @($doc.devices | Where-Object { $_.connected -eq $true -and $null -eq $_.reading }).Count -eq 0 } else { $false })
             Packets=$doc.performance.packets; Decoded=$doc.performance.decodedPackets
             ReadingCount=$readings.Count; Readings=($readings -join ' | ')
             Diagnostics=($doc.diagnostics -join ' | ')

@@ -1,3 +1,27 @@
+# Monterey Battery Engine v0.1.9 — Hybrid experiment
+
+Based on v0.1.8, whose Windows build and fixtures succeeded. In the 09-smart log a connected bound AirPods Max lacked a reading despite a full 5-second passive scan: 25 received advertisements, zero decoded. This does not establish whether the radio missed the AirPods advertisements or the decoder rejected them. No claim that a faster start or active scanning guarantees success.
+
+## Hybrid mode (opt-in)
+
+`--hybrid` extends `--smart`. Once either live paired inventory returns the connected explicitly bound Apple address, it starts an active BLE watcher immediately, overlapping the rest of inventory, PnP and GATT. The other inventory is still collected; the target plan still comes from merged device inventory and provider results. On warm scans it may finish after the usual 1-second minimum if targets are satisfied. On cold/periodic discovery it must use the full active window even if an early result arrives. If no connected binding is found, the existing Smart policy is retained, including skipping BLE when recent discovery and current standard readings allow it. `--no-ble` still overrides all modes. This is an experiment: active scanning adds scan requests and may draw more radio power; no energy claim is made. It does not force AirPods to transmit a battery advertisement.
+
+The `performance.providerPolicy.earlyBle` field shows whether early active BLE was selected. `bleReason` can be `early-connected-apple-binding`, and `scanMode` records the actual mode. Schema 2 stays unchanged; cache key separates hybrid from smart. Missing readings remain null; Apple model-only identity remains explicitly unverified. No new service, event subscription, driver or stale-value fallback.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --profile
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -HybridComparison -Runs 10
+```
+
+Run the comparison once with AirPods connected, and once with them disconnected while iPhone remains connected. Each comparison interleaves balanced, smart, hybrid (30 live runs); smart and hybrid use independent fresh history files. Compare cold/periodic discovery rows separately from warmed rows. `Complete` and `MissingConnected` distinguish battery completeness from process success; also confirm the expected physical devices are present in every JSON (a missing device would not be counted by Complete). Check individual readings, CPU, median and worst-case latency and `EarlyBle`. Do not change connectivity during a run. Keep saved binding as before.
+
+`Refresh-Batteries.ps1` includes the PowerShell 5.1 NullString replacement fix. Existing Smart behavior remains the default; `-Hybrid` opts in, and `-DeviceChanged` still forces refresh. No Windows compiler/runtime or Bluetooth hardware in the authoring environment; fixtures added but not executed here. The original modes remain available and no Rainmeter changes are made.
+
+Microsoft API documentation: https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/ble-beacon
+
+## v0.1.8 documentation (historical)
+
 # Monterey Battery Engine v0.1.8 — Smart Providers
 
 Windows-only experimental release. Build with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1`. The executable is `publish-r2r\BatteryEngine.exe`. Includes the v0.1.7 DateTimeOffset namespace fix.

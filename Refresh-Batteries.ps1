@@ -1,11 +1,13 @@
 param(
     [string]$OutputPath = (Join-Path $env:LOCALAPPDATA 'MontereyBatteryEngine\batteries.json'),
-    [switch]$DeviceChanged
+    [switch]$DeviceChanged,
+    [switch]$Hybrid
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Run BuildReadyToRun.ps1 first.' }
-$flags = @('--smart', '--connected-only', '--cache-seconds', '15')
+$mode = if ($Hybrid) { '--hybrid' } else { '--smart' }
+$flags = @($mode, '--connected-only', '--cache-seconds', '15')
 if ($DeviceChanged) { $flags += '--refresh' }
 $raw = & $exe @flags
 if ($LASTEXITCODE -ne 0) { throw "BatteryEngine exit code $LASTEXITCODE; previous snapshot preserved." }
@@ -17,7 +19,7 @@ $dest = [System.IO.Path]::GetFullPath($OutputPath)
 $temp = $dest + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
 try {
     [System.IO.File]::WriteAllText($temp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    if ([System.IO.File]::Exists($dest)) { [System.IO.File]::Replace($temp, $dest, $null) }
+    if ([System.IO.File]::Exists($dest)) { [System.IO.File]::Replace($temp, $dest, [System.Management.Automation.Language.NullString]::Value) }
     else { [System.IO.File]::Move($temp, $dest) }
 } finally { if ([System.IO.File]::Exists($temp)) { [System.IO.File]::Delete($temp) } }
 Write-Output $dest
