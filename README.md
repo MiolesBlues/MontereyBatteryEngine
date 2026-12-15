@@ -1,3 +1,20 @@
+# Monterey Battery Engine v0.2.3 — Gamepad support
+
+Based on Windows-tested v0.2.2. All prior providers and CLI defaults remain intact. No new dependency. Experimental opt-in `--gamepads` adds read-only Sony HID input report decoding for VID 054C and PIDs 0CE6 (DualSense), 0DF2 (DualSense Edge), 05C4 and 09CC (DualShock 4). Full USB/BT reports only, validated collection, length and BT CRC; no output/feature reports are sent, no mode switch is attempted. Some Bluetooth controllers expose only short reports until another application enables extended mode; in this case charge is unavailable from this provider. Reported percentages are interval midpoints (5,15,...,95,100), resolution 10, not exact. Error states are omitted. Sony HID uses exact Windows container when available, otherwise interface hash; ports/transports may change the ID. Existing WGI remains enabled. Cross-provider merges require matching valid container IDs and gamepad classes; unresolved duplicates can remain. No matching by product name or VID/PID alone.
+
+Xbox/other XInput: existing WGI remains the primary path. `--gamepads` uses XInput only if no connected controller was discovered by another route. Explicit `--xinput` queries all four XInput slots even when other controller records exist (diagnostic mode, duplicates possible). XInput only reports four levels, so `batteryLevel` is empty/low/medium/full, `batteryLevelSource` is xinput, `status` is coarse-level and `reading` is null. Wired/unknown type does not imply 100% or 0%. No exact percentage or charging status is invented. Slot identity is not a permanent physical ID; virtual controllers may appear. No coarse-level snapshot caching with the existing complete-reading policy. Schema 2 stays additive; cache version and keys updated. Sony is a new provider and XInput is a separate fallback. Sony scan has nominal 4 s total / 800 ms per read window; enumeration/open may add time. No Windows compilation or hardware test here; synthetic fixtures run at build on Windows.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --usb-headsets --gamepads --profile
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --xinput --profile
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Refresh-Batteries.ps1 -Logitech -UsbHeadsets -Gamepads -DeviceChanged
+```
+
+References: https://codebrowser.dev/linux/linux/drivers/hid/hid-playstation.c.html ; https://github.com/ValveSoftware/steam-devices/blob/master/60-steam-input.rules ; https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_battery_information ; https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetbatteryinformation ; https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_interface_propertyw .
+
+---
+
 # Monterey Battery Engine v0.2.2 — Device classes and USB headsets
 
 New opt-in `--logitech` provider: USB receivers `046D:C52B`, `046D:C532` (Unifying) and `046D:C548` (Bolt), HID++ 2.0 features 0x1004 (percentage capability required) and 0x1000 (legacy percentage, step unknown). Reads root feature indices, battery status and optional device name for responding slots 1–6. Unsupported devices and offline slots do not generate fake 0% readings. The receiver path hash + slot is a local route identity, not a permanent physical-device serial number. Re-pairing may reuse a slot. No cross-transport deduplication yet. The code only requests information; it does not pair devices, change settings, or install a driver. The scan is best effort, with 400 ms request timeout and nominal 6 s overall budget (HID enumeration/open may add time). No HID++ 1.0, voltage-only 0x1001, ADC 0x1F20, direct USB/Bluetooth HID++, Lightspeed/Nano or Centurion yet. Some devices or drivers may deny access. No hardware testing or Windows compilation performed here.

@@ -129,14 +129,15 @@ static class Program
         finally{watcher.Stop();watcher.Received-=Receive;watcher.Stopped-=Stopped;}
         return found.Values.ToArray();
     }
-    static Device[] Controllers()
+    static Device[] Controllers(bool resolveContainer=false)
     {
         var list=new List<Device>();
         try{foreach(var c in RawGameController.RawGameControllers){try{
             var r=c.TryGetBatteryReport();int? remaining=r.RemainingCapacityInMilliwattHours,full=r.FullChargeCapacityInMilliwattHours;
             Reading? reading=null;
             if(remaining is >=0 && full is >0 && remaining<=full){int pct=(int)Math.Round(100.0*remaining.Value/full.Value);bool? charging=r.Status.ToString() switch{"Charging"=>true,"Discharging" or "Idle"=>false,_=>null};reading=new("windows-gaming-input",new[]{new Cell("main",pct,charging,0)},"controller-api");}
-            list.Add(new("controller:"+c.NonRoamableId,c.DisplayName,"controller",true,reading==null?"unavailable":"reported",reading,Array.Empty<Reading>()));
+            Guid? cid=resolveContainer?Native.ContainerForInterface(c.NonRoamableId):null;
+            list.Add(new("controller:"+c.NonRoamableId,c.DisplayName,"controller",true,reading==null?"unavailable":"reported",reading,Array.Empty<Reading>(),ContainerId:cid));
         }catch(Exception e){errors.Enqueue($"controller: {e.Message}");}}}catch(Exception e){errors.Enqueue($"controllers: {e.Message}");}
         return list.ToArray();
     }
@@ -161,6 +162,29 @@ static class Program
         var classified=g.Where(e=>e.DeviceClass!="unknown").OrderBy(e=>e.DeviceClassSource switch {"apple-model"=>0,"windows-category"=>1,"bluetooth-cod"=>2,_=>3}).FirstOrDefault();
         return first with {DeviceClass=classified?.DeviceClass??"unknown",DeviceClassSource=classified?.DeviceClassSource??"unknown",Connected=connected,Status=connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",Reading=main,Alternatives=ordered.Skip(1).ToArray(),Addresses=g.SelectMany(e=>e.Addresses??Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a,StringComparer.Ordinal).ToArray()};
     }).ToArray();
+    static List<Device> MergeControllers(List<Device> devices){
+        var result=new List<Device>();var consumed=new HashSet<string>();
+        foreach(var d in devices){
+            if(!consumed.Add(d.Id))continue;
+            if(d.ContainerId is not Guid cid||!Identity.Valid(cid)){result.Add(d);continue;}
+            var group=devices.Where(e=>e.ContainerId==cid).ToArray();
+            if(group.Length<2||!group.Any(e=>e.Kind=="controller")||group.Any(e=>e.Kind!="controller"&&e.DeviceClass!="gamepad")){result.Add(d);continue;}
+            foreach(var e in group)consumed.Add(e.Id);
+            var first=group.FirstOrDefault(e=>e.Kind=="bluetooth")??group.FirstOrDefault(e=>e.Id.StartsWith("controller-container:"))??d;
+            var reads=group.Where(e=>e.Connected!=false).SelectMany(e=>e.Reading==null?e.Alternatives:new[]{e.Reading!}.Concat(e.Alternatives)).Distinct(ReadingComparer.Instance).OrderBy(r=>r.Identity.Contains("unverified")).ThenBy(r=>r.Source switch{"sony-hid"=>0,"windows-gaming-input"=>1,"gatt-bas"=>2,_=>3}).ToArray();
+            var main=reads.FirstOrDefault();var connected=group.Any(e=>e.Connected==true)?true:group.All(e=>e.Connected==false)?false:(bool?)null;
+            result.Add(first with {Connected=connected,Reading=main,Alternatives=reads.Skip(1).ToArray(),Status=connected==false?"disconnected":main==null?"unavailable":"reported",DeviceClass="gamepad",DeviceClassSource=group.Any(e=>e.DeviceClassSource=="hid-model")?"hid-model":"controller-api"});
+        }
+        return result;
+    }
+    static void ControllerMergeSelfTest(){
+        Guid cid=Guid.Parse("C1FCAB83-A19C-411B-9B9A-0081B9992322");
+        Device bt=new("bt","Wireless Controller","bluetooth",true,"unavailable",null,Array.Empty<Reading>(),ContainerId:cid,DeviceClass:"gamepad");
+        Reading r=new("sony-hid",new[]{new Cell("main",55,false,10)},"device-container");
+        Device hid=new("hid","DualSense","controller",true,"reported",r,Array.Empty<Reading>(),ContainerId:cid,DeviceClass:"gamepad",DeviceClassSource:"hid-model");
+        var merged=MergeControllers(new(){bt,hid});
+        if(merged.Count!=1||merged[0].Id!="bt"||merged[0].Reading!=r||MergeControllers(new(){bt,hid with {ContainerId=null}}).Count!=2||MergeControllers(new(){bt with {DeviceClass="phone"},hid}).Count!=2)throw new Exception("Controller merge fixture");
+    }
     static void MergeSelfTest(){
         Guid cid=Guid.Parse("11111111-1111-4111-8111-111111111111");
         Reading p60=new("windows-pnp",new[]{new Cell("main",60,null,0)},"paired-address");
@@ -206,8 +230,8 @@ static class Program
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class and USB headset fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset and gamepad fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--gamepads] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -237,7 +261,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.2",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.3",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -340,10 +364,18 @@ static class Program
         devices.AddRange(MergeBluetooth(bluetooth));
         perf?.Mark("merge",phase.Elapsed.TotalMilliseconds);
         phase.Restart();
-        devices.AddRange(Controllers());
+        devices.AddRange(Controllers(args.Contains("--gamepads")));
         perf?.Mark("controllers",phase.Elapsed.TotalMilliseconds);
         if(args.Contains("--logitech")){phase.Restart();devices.AddRange(Logitech.Scan(errors.Enqueue));perf?.Mark("logitech",phase.Elapsed.TotalMilliseconds);}
         if(args.Contains("--usb-headsets")){phase.Restart();devices.AddRange(UsbHeadsets.Scan(errors.Enqueue));perf?.Mark("usbHeadsets",phase.Elapsed.TotalMilliseconds);}
+        if(args.Contains("--gamepads")){
+            phase.Restart();devices.AddRange(GamepadBattery.ScanSony(errors.Enqueue));
+            devices=MergeControllers(devices);
+            // XInput slot IDs cannot be mapped reliably to WGI/HID identities. Only use it when there is no connected controller already discovered.
+            if(!args.Contains("--xinput")&&!devices.Any(d=>d.Connected==true&&(d.Kind=="controller"||DeviceClassification.Apply(d).DeviceClass=="gamepad")))devices.AddRange(GamepadBattery.ScanXInput(errors.Enqueue));
+            perf?.Mark("gamepads",phase.Elapsed.TotalMilliseconds);
+        }
+        if(args.Contains("--xinput")){phase.Restart();devices.AddRange(GamepadBattery.ScanXInput(errors.Enqueue));perf?.Mark("xinput",phase.Elapsed.TotalMilliseconds);}
         for(int i=0;i<devices.Count;i++)devices[i]=DeviceClassification.Apply(devices[i]);
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         var observedAt=DateTimeOffset.UtcNow;

@@ -17,6 +17,17 @@ static class Native
         byte[] b=new byte[2048];uint size=(uint)b.Length;
         return CM_Get_DevNode_PropertyW(node,ref key,out uint t,b,ref size,0)==0 && t==wanted && size<=b.Length?b[..(int)size]:null;
     }
+    [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern uint CM_Get_Device_Interface_PropertyW(string path,ref Key key,out uint type,[Out] byte[] buffer,ref uint size,uint flags);
+    public static Guid? ContainerForInterface(string path){
+        if(string.IsNullOrWhiteSpace(path)||!path.StartsWith(@"\\?\",StringComparison.Ordinal))return null;
+        var key=new Key("78C34FC8-104A-4ACA-9EA4-524D52996E57",256);
+        byte[] bytes=new byte[4096];uint size=(uint)bytes.Length;
+        if(CM_Get_Device_Interface_PropertyW(path,ref key,out uint type,bytes,ref size,0)!=0||type!=0x12||size<2||size>bytes.Length||size%2!=0)return null;
+        string instance=Encoding.Unicode.GetString(bytes,0,(int)size).TrimEnd('\0');
+        if(CM_Locate_DevNodeW(out uint node,instance,0)!=0)return null;
+        var data=Prop(node,new("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C",2),0x0D);
+        return data is {Length:16}?Identity.Parse(new Guid(data)):null;
+    }
     public static Reading? Laptop()
     {
         if(!GetSystemPowerStatus(out var p) || p.Flag==255 || (p.Flag&128)!=0 || p.Percent>100)return null;
