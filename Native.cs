@@ -22,10 +22,11 @@ static class Native
         if(!GetSystemPowerStatus(out var p) || p.Flag==255 || (p.Flag&128)!=0 || p.Percent>100)return null;
         return new("system-power",new[]{new Cell("main",p.Percent,(p.Flag&8)!=0,1)},"local");
     }
-    public static Dictionary<string,Reading> BluetoothProperties(out Dictionary<string,HashSet<Guid>> containers)
+    public static Dictionary<string,Reading> BluetoothProperties(out Dictionary<string,HashSet<Guid>> containers,out Dictionary<string,HashSet<uint>> classes)
     {
         var result=new Dictionary<string,Reading>(StringComparer.OrdinalIgnoreCase);
         containers=new(StringComparer.OrdinalIgnoreCase);
+        classes=new(StringComparer.OrdinalIgnoreCase);
         const uint Present=0x100;
         if(CM_Get_Device_ID_List_SizeW(out uint len,null,Present)!=0 || len==0)return result;
         var chars=new char[len];
@@ -46,6 +47,8 @@ static class Native
                     ids.Add(container);
                 }
             }
+            var cod=Prop(node,new("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A",10),7)??Prop(node,new("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A",4),7);
+            if(cod is {Length:4}){uint value=BitConverter.ToUInt32(cod);if(value!=0){if(!classes.TryGetValue(address,out var codes))classes[address]=codes=new();codes.Add(value);}}
             var b=Prop(node,new("104EA319-6EE2-4701-BD47-8DDBF425BBE5",2),3); // DEVPROP_TYPE_BYTE
             if(b is not {Length:1} || b[0]>100)continue;
             if(!candidates.TryGetValue(address,out var vals))candidates[address]=vals=new();

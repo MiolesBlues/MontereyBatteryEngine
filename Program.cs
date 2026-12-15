@@ -12,7 +12,7 @@ using Monterey.Batteries;
 
 static class Program
 {
-    record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId);
+    record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId,string[]? Categories=null);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
     record GattResult(Reading? Reading,bool Absent=false);
     record PhysicalGroup(string Key,string[] Addresses,bool? Connected);
@@ -62,10 +62,10 @@ static class Program
     {
         try{
             string selector=le?BluetoothLEDevice.GetDeviceSelectorFromPairingState(true):BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-            string[] props={"System.Devices.Aep.DeviceAddress","System.Devices.Aep.IsConnected","System.Devices.Aep.ContainerId"};
+            string[] props={"System.Devices.Aep.DeviceAddress","System.Devices.Aep.IsConnected","System.Devices.Aep.ContainerId","System.Devices.Aep.Category"};
             var all=await DeviceInformation.FindAllAsync(selector,props,DeviceInformationKind.AssociationEndpoint);
             var list=new List<Endpoint>();
-            foreach(var d in all){d.Properties.TryGetValue(props[0],out var a);d.Properties.TryGetValue(props[1],out var c);d.Properties.TryGetValue(props[2],out var cid);var addr=Address(a as string);if(addr!=null)list.Add(new(d.Id,d.Name,addr,le,c is bool b?b:null,Identity.Parse(cid)));}
+            foreach(var d in all){d.Properties.TryGetValue(props[0],out var a);d.Properties.TryGetValue(props[1],out var c);d.Properties.TryGetValue(props[2],out var cid);d.Properties.TryGetValue(props[3],out var cat);var addr=Address(a as string);if(addr!=null)list.Add(new(d.Id,d.Name,addr,le,c is bool b?b:null,Identity.Parse(cid),cat as string[]));}
             return list;
         }catch(Exception e){errors.Enqueue($"inventory {(le?"LE":"classic")}: {e.Message}");return new();}
     }
@@ -158,7 +158,8 @@ static class Program
         var ordered=connected==false?Array.Empty<Reading>():OrderReads(readings);
         var main=ordered.FirstOrDefault();
         var first=g.OrderByDescending(e=>e.Connected==true).ThenBy(e=>e.Name,StringComparer.Ordinal).First();
-        return first with {Connected=connected,Status=connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",Reading=main,Alternatives=ordered.Skip(1).ToArray(),Addresses=g.SelectMany(e=>e.Addresses??Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a,StringComparer.Ordinal).ToArray()};
+        var classified=g.Where(e=>e.DeviceClass!="unknown").OrderBy(e=>e.DeviceClassSource switch {"apple-model"=>0,"windows-category"=>1,"bluetooth-cod"=>2,_=>3}).FirstOrDefault();
+        return first with {DeviceClass=classified?.DeviceClass??"unknown",DeviceClassSource=classified?.DeviceClassSource??"unknown",Connected=connected,Status=connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",Reading=main,Alternatives=ordered.Skip(1).ToArray(),Addresses=g.SelectMany(e=>e.Addresses??Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a,StringComparer.Ordinal).ToArray()};
     }).ToArray();
     static void MergeSelfTest(){
         Guid cid=Guid.Parse("11111111-1111-4111-8111-111111111111");
@@ -205,8 +206,8 @@ static class Program
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy and Logitech fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class and USB headset fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -236,7 +237,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.1",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.2",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -259,7 +260,7 @@ static class Program
         }
         var inventory=await Task.WhenAll(classicInventory,leInventory);
         var phase=Stopwatch.StartNew();
-        var pnp=Native.BluetoothProperties(out var nativeContainers);
+        var pnp=Native.BluetoothProperties(out var nativeContainers,out var nativeClasses);
         perf?.Mark("pnp",phase.Elapsed.TotalMilliseconds);
         var groups=inventory.SelectMany(x=>x).GroupBy(x=>x.Address).ToArray();
         var containerByAddress=groups.ToDictionary(g=>g.Key,g=>Identity.Resolve(g.Key,nativeContainers.TryGetValue(g.Key,out var ids)?ids.AsEnumerable():Array.Empty<Guid>(),g.Where(e=>e.ContainerId.HasValue).Select(e=>e.ContainerId!.Value),errors.Enqueue));
@@ -334,7 +335,7 @@ static class Program
             // Prefer specific component reports; otherwise GATT, Windows PnP, then BLE.
             var ordered=OrderReads(reads);
             var main=ordered.FirstOrDefault();var name=g.Select(e=>e.Name).FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n))??"Bluetooth device";
-            bluetooth.Add(new(Identity.Key(g.Key,cid),name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray(),new[]{g.Key},cid));
+            bluetooth.Add(DeviceClassification.Apply(new(Identity.Key(g.Key,cid),name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray(),new[]{g.Key},cid),g.SelectMany(e=>e.Categories??Array.Empty<string>()),nativeClasses.TryGetValue(g.Key,out var codes)?codes:null));
         }
         devices.AddRange(MergeBluetooth(bluetooth));
         perf?.Mark("merge",phase.Elapsed.TotalMilliseconds);
@@ -342,6 +343,8 @@ static class Program
         devices.AddRange(Controllers());
         perf?.Mark("controllers",phase.Elapsed.TotalMilliseconds);
         if(args.Contains("--logitech")){phase.Restart();devices.AddRange(Logitech.Scan(errors.Enqueue));perf?.Mark("logitech",phase.Elapsed.TotalMilliseconds);}
+        if(args.Contains("--usb-headsets")){phase.Restart();devices.AddRange(UsbHeadsets.Scan(errors.Enqueue));perf?.Mark("usbHeadsets",phase.Elapsed.TotalMilliseconds);}
+        for(int i=0;i<devices.Count;i++)devices[i]=DeviceClassification.Apply(devices[i]);
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         var observedAt=DateTimeOffset.UtcNow;
         if(perf==null){

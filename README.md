@@ -1,4 +1,4 @@
-# Monterey Battery Engine v0.2.1 — Logitech receiver preview
+# Monterey Battery Engine v0.2.2 — Device classes and USB headsets
 
 New opt-in `--logitech` provider: USB receivers `046D:C52B`, `046D:C532` (Unifying) and `046D:C548` (Bolt), HID++ 2.0 features 0x1004 (percentage capability required) and 0x1000 (legacy percentage, step unknown). Reads root feature indices, battery status and optional device name for responding slots 1–6. Unsupported devices and offline slots do not generate fake 0% readings. The receiver path hash + slot is a local route identity, not a permanent physical-device serial number. Re-pairing may reuse a slot. No cross-transport deduplication yet. The code only requests information; it does not pair devices, change settings, or install a driver. The scan is best effort, with 400 ms request timeout and nominal 6 s overall budget (HID enumeration/open may add time). No HID++ 1.0, voltage-only 0x1001, ADC 0x1F20, direct USB/Bluetooth HID++, Lightspeed/Nano or Centurion yet. Some devices or drivers may deny access. No hardware testing or Windows compilation performed here.
 
@@ -156,3 +156,26 @@ The 40-run v0.1.6 benchmark on the user's PC found 10/10 complete balanced resul
 Changes: typed source-generated JSON for main output, profiling, saved binding and cache key; structural reading equality rather than stringifying every reading for deduplication; no cache-key serialization when cache is disabled. Schema 2 stays unchanged, including optional performance and null fields. SnapshotCache still uses JsonNode; no Native AOT or trimming. New deterministic fixtures check equality and JSON shape. Cache key version changed; bindings unchanged.
 
 Build the new ReadyToRun variant with BuildReadyToRun.ps1. Compare with the already built v0.1.6 ReadyToRun variant using `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -BaselineFolder ..\MontereyBatteryEngine-v0.1.6 -Runs 10`. Both versions run with matching options and rotated order; no cache. No changes to BLE, GATT or identity heuristics. Windows compilation and performance of v0.1.7 are unverified in the authoring environment.
+
+
+## v0.2.2: device classification and USB headset provider
+
+The existing schemaVersion 2 is retained as an additive change: each device now includes `deviceClass` and `deviceClassSource`. `kind` is unchanged. Classes: computer, phone, tablet, headphones, mouse, keyboard, gamepad, speaker, wearable, unknown. Sources: system, controller-api, apple-model, windows-category, bluetooth-cod, usb-model, name-heuristic, unknown. The Bluetooth class is selected using Windows AEP categories and PnP Class of Device where available, with model and name fallbacks. Classes are not identities. The merged Bluetooth entry preserves the stronger classification. Logitech device classes currently use name heuristics if no explicit class is available. Cache key changes to v0.2.2 and includes the USB headset flag.
+
+Build using `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1`. Run ` .\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --usb-headsets --profile`. For troubleshooting omit `--connected-only` to see recognized HID collections with unknown/offline status. To enable the USB provider in the refresh helper, use ` .\Refresh-Batteries.ps1 -UsbHeadsets -Logitech`.
+
+The USB headset provider is experimental and opt-in. It reuses HidSharp 2.6.4; no additional package or kernel driver. Exact USB VID/PID pairs, vendor HID collection usages and report IDs are checked before any battery/status query. The provider sends only status queries, never pairing, lighting, audio settings or firmware commands. It validates reply headers, lengths and percentage ranges, ignores unrelated reports, and bounds I/O waits. Unknown devices are not probed. Supported protocol targets (not hardware-certified):
+
+- Corsair VOID PRO Wireless `1B1C:1B2A`: reported percentage, charging state 4 deliberately unknown because documentation disagrees about full versus charging.
+- SteelSeries Arctis 7 `1038:1260`, `1038:12AD`: percentage, charging unknown. A matching battery response is treated as evidence of connectivity; unplugging/offline behavior needs hardware verification.
+- SteelSeries Arctis Nova 7 family `1038:2202,2206,220A,223A,227A,22A4`: 25-point steps. `1038:22A1,227E,2258,229E,22AD,22A9,22A5,22A7`: direct percentage. Connection/charging flags interpreted conservatively. Windows HID report framing requires hardware confirmation.
+- HyperX Cloud Alpha Wireless `03F0:098D`: connection, charging, percentage queries. Missing data remains null, never fabricated as zero.
+
+18 VID/PID pairs total. USB device identity is a hash of the HID interface path plus VID/PID; changing USB ports may change identity. No cross-transport deduplication between USB and Bluetooth yet. Razer, other Corsair/HyperX/SteelSeries models, generic HID battery and controller HID are not added in this release. No changes to scan policy or existing battery decoders. No Windows compiler or physical headset test available in the authoring environment; deterministic fixtures added for class resolution, JSON fields and reply validation, run by the Windows build scripts.
+
+Protocol references (independent C# implementation of packet formats):
+- https://github.com/Sapd/HeadsetControl/blob/master/lib/devices/corsair_void_rich.hpp
+- https://github.com/Sapd/HeadsetControl/blob/master/lib/devices/steelseries_arctis_7.hpp
+- https://github.com/Sapd/HeadsetControl/blob/master/lib/devices/steelseries_arctis_nova_7.hpp
+- https://lists.openwall.net/linux-kernel/2026/11/25/121
+- https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/device-information-properties
