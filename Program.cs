@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -70,12 +71,13 @@ static class Program
             return cells.Count>0?new("gatt-bas",cells.ToArray(),"paired-address"):null;
         }catch(Exception e){errors.Enqueue($"GATT {ep.Name}: {e.Message}");return null;}
     }
-    static async Task<Advertisement[]> Scan(int seconds)
+    static async Task<Advertisement[]> Scan(int seconds,bool passive,Perf? perf)
     {
         var found=new ConcurrentDictionary<string,Advertisement>();
-        var watcher=new BluetoothLEAdvertisementWatcher{ScanningMode=BluetoothLEScanningMode.Active};
-        void Save(ulong addr,Reading? reading){if(reading==null)return;string address=$"{addr:X12}";found[$"{address}:{reading.Source}:{reading.Model}"]=new(address,reading,DateTimeOffset.UtcNow);}
+        var watcher=new BluetoothLEAdvertisementWatcher{ScanningMode=passive?BluetoothLEScanningMode.Passive:BluetoothLEScanningMode.Active};
+        void Save(ulong addr,Reading? reading){if(reading==null)return;if(perf!=null)Interlocked.Increment(ref perf.Decoded);string address=$"{addr:X12}";found[$"{address}:{reading.Source}:{reading.Model}"]=new(address,reading,DateTimeOffset.UtcNow);}
         void Receive(BluetoothLEAdvertisementWatcher _,BluetoothLEAdvertisementReceivedEventArgs e){try{
+            if(perf!=null)Interlocked.Increment(ref perf.Packets);
             foreach(var m in e.Advertisement.ManufacturerData)if(m.CompanyId==0x004C)Save(e.BluetoothAddress,Protocol.Apple(Bytes(m.Data)));
             foreach(var s in e.Advertisement.DataSections)if(s.DataType==0x16)Save(e.BluetoothAddress,Protocol.FastPair(Bytes(s.Data)));
         }catch(Exception ex){errors.Enqueue($"BLE packet: {ex.Message}");}}
@@ -122,10 +124,36 @@ static class Program
         var disconnected=MergeBluetooth(new[]{A("020000000002",false,p60),A("020000000003",false,g58)});
         if(disconnected[0].Reading!=null||disconnected[0].Connected!=false)throw new Exception("Merge fixture: disconnected");
     }
+    static async Task<T> Timed<T>(string name,Func<Task<T>> work,Perf? perf)
+    {
+        if(perf==null)return await work();
+        var sw=Stopwatch.StartNew();
+        try{return await work();}finally{perf.Mark(name,sw.Elapsed.TotalMilliseconds);}
+    }
+    sealed class Perf
+    {
+        readonly Stopwatch wall=Stopwatch.StartNew();
+        readonly ConcurrentDictionary<string,double> phases=new();
+        public long Packets,Decoded;
+        public int GattRequested,GattIncomplete;
+        public void Mark(string name,double ms)=>phases[name]=Math.Round(ms,2);
+        public object Report(string scanMode,int scanSeconds,int uniqueAds)
+        {
+            using var p=Process.GetCurrentProcess();p.Refresh();
+            double wallMs=wall.Elapsed.TotalMilliseconds;
+            double cpuMs=p.TotalProcessorTime.TotalMilliseconds;
+            return new{wallMs=Math.Round(wallMs,2),cpuMs=Math.Round(cpuMs,2),
+                // Total CPU includes process startup; wall starts at the engine body. Do not divide these for precise CPU usage.
+                peakWorkingSetMiB=Math.Round(p.PeakWorkingSet64/1048576.0,2),workingSetMiB=Math.Round(p.WorkingSet64/1048576.0,2),
+                privateMiB=Math.Round(p.PrivateMemorySize64/1048576.0,2),scanMode,scanSeconds,
+                packets=Interlocked.Read(ref Packets),decodedPackets=Interlocked.Read(ref Decoded),uniqueAds,
+                gattRequested=GattRequested,gattIncomplete=GattIncomplete,phasesMs=phases};
+        }
+    }
     static async Task<int> Main(string[] args)
     {
         if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();Console.WriteLine("Parser, identity and binding fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -141,17 +169,24 @@ static class Program
         }
         if(!explicitBinding&&!ignore&&LoadBinding() is AppleBinding saved){model=saved.Model;appleDevice=saved.Address;}
         int seconds=5;if(Opt("--scan-seconds") is string t && (!int.TryParse(t,out seconds)||seconds<1||seconds>30)){Console.Error.WriteLine("--scan-seconds must be 1..30");return 2;}
+        var perf=args.Contains("--profile")?new Perf():null;
         var devices=new List<Device>();var local=Native.Laptop();if(local!=null)devices.Add(new("system:battery","Computer","computer",true,"reported",local,Array.Empty<Reading>()));
-        var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Scan(seconds);
-        var inventory=await Task.WhenAll(Endpoints(false),Endpoints(true));
+        var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Timed("ble",()=>Scan(seconds,args.Contains("--passive-ble"),perf),perf);
+        var inventory=await Task.WhenAll(Timed("inventoryClassic",()=>Endpoints(false),perf),Timed("inventoryLE",()=>Endpoints(true),perf));
+        var phase=Stopwatch.StartNew();
         var pnp=Native.BluetoothProperties(out var nativeContainers);
+        perf?.Mark("pnp",phase.Elapsed.TotalMilliseconds);
         var groups=inventory.SelectMany(x=>x).GroupBy(x=>x.Address).ToArray();
+        phase.Restart();
         var pending=groups.ToDictionary(g=>g.Key,g=>{
             var ep=g.FirstOrDefault(e=>e.LE&&e.Connected==true);
             return ep==null||args.Contains("--no-gatt")?Task.FromResult<Reading?>(null):Gatt(ep);
         });
         try{await Task.WhenAll(pending.Values).WaitAsync(TimeSpan.FromSeconds(8));}catch(TimeoutException){errors.Enqueue("GATT deadline reached; incomplete reads ignored");}
+        perf?.Mark("gattWait",phase.Elapsed.TotalMilliseconds);
+        if(perf!=null){perf.GattRequested=groups.Count(g=>g.Any(e=>e.LE&&e.Connected==true)&&!args.Contains("--no-gatt"));perf.GattIncomplete=pending.Values.Count(t=>!t.IsCompleted);}
         var ads=await scan;
+        phase.Restart();
         var bluetooth=new List<Device>();
         foreach(var g in groups){
             var cid=Identity.Resolve(g.Key,nativeContainers.TryGetValue(g.Key,out var ids)?ids.AsEnumerable():Array.Empty<Guid>(),g.Where(e=>e.ContainerId.HasValue).Select(e=>e.ContainerId!.Value),errors.Enqueue);
@@ -173,9 +208,14 @@ static class Program
             bluetooth.Add(new(Identity.Key(g.Key,cid),name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray(),new[]{g.Key},cid));
         }
         devices.AddRange(MergeBluetooth(bluetooth));
+        perf?.Mark("merge",phase.Elapsed.TotalMilliseconds);
+        phase.Restart();
         devices.AddRange(Controllers());
+        perf?.Mark("controllers",phase.Elapsed.TotalMilliseconds);
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
-        Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt=DateTimeOffset.UtcNow,devices,diagnostics=errors.ToArray()},json));
+        var observedAt=DateTimeOffset.UtcNow;
+        if(perf==null)Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray()},json));
+        else Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray(),performance=perf.Report(args.Contains("--no-ble")?"off":args.Contains("--passive-ble")?"passive":"active",seconds,ads.Length)},json));
         return 0;
     }
 }

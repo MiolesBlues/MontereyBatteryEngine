@@ -1,0 +1,84 @@
+param(
+    [ValidateRange(1,20)][int]$Runs = 3,
+    [ValidateRange(15,300)][int]$TimeoutSeconds = 60
+)
+$ErrorActionPreference = 'Stop'
+$exe = Join-Path $PSScriptRoot 'publish\BatteryEngine.exe'
+if (-not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
+$modes = @(
+    @{Name='active-5'; Args='--scan-seconds 5'},
+    @{Name='active-3'; Args='--scan-seconds 3'},
+    @{Name='active-1'; Args='--scan-seconds 1'},
+    @{Name='passive-5'; Args='--scan-seconds 5 --passive-ble'},
+    @{Name='no-ble'; Args='--no-ble'},
+    @{Name='no-gatt'; Args='--scan-seconds 5 --no-gatt'}
+)
+$folder = Join-Path $PSScriptRoot ('benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $folder | Out-Null
+$rows = @()
+for ($run=1; $run -le $Runs; $run++) {
+    for ($i=0; $i -lt $modes.Count; $i++) {
+        $mode = $modes[($i+$run-1)%$modes.Count]
+        Write-Host "Run $run/$Runs : $($mode.Name)"
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = $exe
+        $start.Arguments = '--profile --connected-only ' + $mode.Args
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.CreateNoWindow = $true
+        $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $start.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $start
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $prefix = Join-Path $folder ("{0:D2}-{1}" -f $run,$mode.Name)
+        $ok = $false; $exit = $null; $doc = $null; $problem = $null
+        try {
+            [void]$p.Start()
+            $outTask = $p.StandardOutput.ReadToEndAsync()
+            $errTask = $p.StandardError.ReadToEndAsync()
+            if (-not $p.WaitForExit($TimeoutSeconds*1000)) {
+                try { $p.Kill() } catch { if (-not $p.HasExited) { throw } }
+                $p.WaitForExit()
+                $problem = 'timeout'
+            }
+            $clock.Stop()
+            $exit = $p.ExitCode
+            $out = $outTask.GetAwaiter().GetResult()
+            $err = $errTask.GetAwaiter().GetResult()
+            $out | Set-Content -LiteralPath ($prefix+'.json') -Encoding UTF8
+            if ($err) { $err | Set-Content -LiteralPath ($prefix+'.stderr.txt') -Encoding UTF8 }
+            if (-not $problem -and $exit -eq 0) {
+                $doc = ConvertFrom-Json -InputObject $out
+                if ($null -eq $doc.performance) { throw 'Missing profile data' }
+                $ok = $true
+            } elseif (-not $problem) { $problem = "exit $exit" }
+        } catch { $problem = $_.Exception.Message }
+        finally { $clock.Stop(); $p.Dispose() }
+        $readings = @()
+        if ($ok) {
+            $readings = @($doc.devices | Where-Object { $null -ne $_.reading } | ForEach-Object {
+                $d = $_
+                $cells = @($d.reading.cells | ForEach-Object { "$($_.part)=$($_.percent)%" }) -join ';'
+                "$($d.id) [$($d.reading.source)] $cells"
+            })
+        }
+        $rows += [PSCustomObject]@{
+            Run=$run; Mode=$mode.Name; OK=$ok; Problem=$problem; ExitCode=$exit
+            ExternalWallMs=[math]::Round($clock.Elapsed.TotalMilliseconds,2)
+            EngineWallMs=$doc.performance.wallMs; CpuMs=$doc.performance.cpuMs
+            PeakRamMiB=$doc.performance.peakWorkingSetMiB; PrivateMiB=$doc.performance.privateMiB
+            BleMs=$doc.performance.phasesMs.ble; ClassicMs=$doc.performance.phasesMs.inventoryClassic
+            LeMs=$doc.performance.phasesMs.inventoryLE; PnpMs=$doc.performance.phasesMs.pnp
+            GattMs=$doc.performance.phasesMs.gattWait; GattIncomplete=$doc.performance.gattIncomplete
+            Packets=$doc.performance.packets; Decoded=$doc.performance.decodedPackets
+            ReadingCount=$readings.Count; Readings=($readings -join ' | ')
+            Diagnostics=($doc.diagnostics -join ' | ')
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+$rows | Export-Csv -LiteralPath (Join-Path $folder 'benchmark.csv') -NoTypeInformation -Encoding UTF8
+$rows | Format-Table Run,Mode,OK,ExternalWallMs,CpuMs,PeakRamMiB,ReadingCount,Packets -AutoSize
+Write-Host "Results: $folder"
