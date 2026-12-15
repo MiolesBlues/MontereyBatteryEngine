@@ -1,3 +1,19 @@
+# Monterey Battery Engine v0.2.1 — Logitech receiver preview
+
+New opt-in `--logitech` provider: USB receivers `046D:C52B`, `046D:C532` (Unifying) and `046D:C548` (Bolt), HID++ 2.0 features 0x1004 (percentage capability required) and 0x1000 (legacy percentage, step unknown). Reads root feature indices, battery status and optional device name for responding slots 1–6. Unsupported devices and offline slots do not generate fake 0% readings. The receiver path hash + slot is a local route identity, not a permanent physical-device serial number. Re-pairing may reuse a slot. No cross-transport deduplication yet. The code only requests information; it does not pair devices, change settings, or install a driver. The scan is best effort, with 400 ms request timeout and nominal 6 s overall budget (HID enumeration/open may add time). No HID++ 1.0, voltage-only 0x1001, ADC 0x1F20, direct USB/Bluetooth HID++, Lightspeed/Nano or Centurion yet. Some devices or drivers may deny access. No hardware testing or Windows compilation performed here.
+
+New pinned NuGet dependency: HidSharp 2.6.4 (https://www.nuget.org/packages/HidSharp/2.6.4). Restore needs network access or an existing package cache. Existing protocols and default scanning behavior remain unchanged; snapshot cache keys include the new option. JSON schema remains 2; new readings have kind `usb-hid`, identity `receiver-slot`. A full battery may report charging=false because charge is complete. Legacy steps are unknown, not guaranteed 1% resolution. No per-device identity claim beyond receiver slot. Synthetic fixtures check framing, correlation and battery decoding. To run on Windows PowerShell:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --profile
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Refresh-Batteries.ps1 -Logitech -DeviceChanged
+```
+
+References: https://github.com/Logitech/cpg-docs/tree/master/hidpp20 ; https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py ; https://openlogi.org/hidpp/features/x1004-unified-battery ; https://openlogi.org/hidpp/features/x1000-battery-status .
+
+---
+
 # Monterey Battery Engine v0.2.0 — Apple/Beats compatibility
 
 Based on the Windows-tested v0.1.9. Its 60 benchmark runs returned the expected number of readings in all modes. Hybrid is the recommended explicit CLI profile and the new default for Refresh-Batteries.ps1 (use -Balanced to revert; -Hybrid remains compatible). CLI defaults, scan algorithms, schema 2, and existing bindings stay unchanged. No new drivers or services. Cache key bumped to 0.2.0.

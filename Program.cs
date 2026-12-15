@@ -205,8 +205,8 @@ static class Program
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON and provider policy fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy and Logitech fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -236,7 +236,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.0",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.1",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -341,6 +341,7 @@ static class Program
         phase.Restart();
         devices.AddRange(Controllers());
         perf?.Mark("controllers",phase.Elapsed.TotalMilliseconds);
+        if(args.Contains("--logitech")){phase.Restart();devices.AddRange(Logitech.Scan(errors.Enqueue));perf?.Mark("logitech",phase.Elapsed.TotalMilliseconds);}
         if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         var observedAt=DateTimeOffset.UtcNow;
         if(perf==null){

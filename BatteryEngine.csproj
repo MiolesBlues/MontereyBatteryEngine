@@ -5,7 +5,10 @@
     <TargetFramework>$(BatteryEngineTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <AssemblyName>BatteryEngine</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="HidSharp" Version="2.6.4" />
+  </ItemGroup>
 </Project>

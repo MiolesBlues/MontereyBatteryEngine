@@ -2,7 +2,8 @@ param(
     [string]$OutputPath = (Join-Path $env:LOCALAPPDATA 'MontereyBatteryEngine\batteries.json'),
     [switch]$DeviceChanged,
     [switch]$Hybrid,
-    [switch]$Balanced
+    [switch]$Balanced,
+    [switch]$Logitech
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
@@ -10,6 +11,7 @@ if (-not (Test-Path -LiteralPath $exe)) { throw 'Run BuildReadyToRun.ps1 first.'
 if ($Hybrid -and $Balanced) { throw 'Choose one mode.' }
 $mode = if ($Balanced) { '--balanced' } else { '--hybrid' }
 $flags = @($mode, '--connected-only', '--cache-seconds', '15')
+if ($Logitech) { $flags += '--logitech' }
 if ($DeviceChanged) { $flags += '--refresh' }
 $raw = & $exe @flags
 if ($LASTEXITCODE -ne 0) { throw "BatteryEngine exit code $LASTEXITCODE; previous snapshot preserved." }

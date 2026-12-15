@@ -4,7 +4,7 @@ using Monterey.Batteries;
 
 internal record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
 internal record AppleBinding(string Model,string Address);
-internal record CacheKey(string Version,int Seconds,bool Adaptive,string? Model,string? AppleDevice,bool NoBle,bool NoGatt,bool Passive,bool ConnectedOnly,bool Smart,bool Hybrid);
+internal record CacheKey(string Version,int Seconds,bool Adaptive,string? Model,string? AppleDevice,bool NoBle,bool NoGatt,bool Passive,bool ConnectedOnly,bool Smart,bool Hybrid,bool Logitech=false);
 internal record ProviderPolicyReport(int GattSkipped,bool BleSkipped,bool FullDiscovery,string BleReason,bool EarlyBle=false);
 internal record PerformanceReport(double WallMs,double CpuMs,double PeakWorkingSetMiB,double WorkingSetMiB,double PrivateMiB,string ScanMode,int ScanSeconds,long Packets,long DecodedPackets,int UniqueAds,int GattRequested,int GattIncomplete,Dictionary<string,double> PhasesMs,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ProviderPolicyReport? ProviderPolicy=null);
 internal record EngineSnapshot(int SchemaVersion,DateTimeOffset ObservedAt,List<Device> Devices,string[] Diagnostics,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PerformanceReport? Performance=null);
