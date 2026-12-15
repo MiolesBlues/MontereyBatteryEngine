@@ -1,3 +1,35 @@
+# Monterey Battery Engine v0.2.0 — Apple/Beats compatibility
+
+Based on the Windows-tested v0.1.9. Its 60 benchmark runs returned the expected number of readings in all modes. Hybrid is the recommended explicit CLI profile and the new default for Refresh-Batteries.ps1 (use -Balanced to revert; -Hybrid remains compatible). CLI defaults, scan algorithms, schema 2, and existing bindings stay unchanged. No new drivers or services. Cache key bumped to 0.2.0.
+
+## New experimental model IDs (little-endian decoded)
+
+| ID | Model | Battery layout |
+|---|---|---|
+| 2016 | Beats Studio Buds + | left/right/case |
+| 2017 | Beats Studio Pro | main |
+| 2019 | AirPods 4 | left/right/case |
+| 201B | AirPods 4 ANC | left/right/case |
+| 2024 | AirPods Pro 2 USB-C | left/right/case |
+| 2025 | Beats Solo 4 | main |
+| 2026 | Beats Solo Buds | left/right only |
+
+2027 (AirPods Pro 3) was already present; added a synthetic regression fixture. Total recognized IDs: 27, including legacy IDs. Hardware compatibility of newly added models is not verified: the IDs come from public product-ID lists and the existing Apple Proximity Pairing parser is reused when packets match. Solo Buds case does not independently charge the earbuds, so no case battery is emitted by the Apple decoder for that model. AirPods 5 and Powerbeats Pro 2 are not added without confirmed advertisement IDs/layout. Exact 1% readings and multiple simultaneous saved Apple model bindings remain out of scope. An address match or explicit saved binding is still needed for attribution; model-only binding is unverified. Unknown IDs and invalid battery nibbles are rejected/omitted as before.
+
+References: https://theapplewiki.com/wiki/Bluetooth_PIDs ; https://github.com/chrisjunlee/airpods-battery-health (2019/201B/2024/2027) ; https://github.com/AlexAli29/auricle/blob/main/docs/PROTOCOL.md (2027) ; https://www.beatsbydre.com/earbuds/solo-buds/MUVY3/solobuds-stormgray/ (case). Product IDs do not by themselves prove the advertising layout.
+
+## Smoke test (no new performance benchmark required)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --profile
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Refresh-Batteries.ps1 -DeviceChanged
+```
+
+To test another model with changing advertisement address, temporarily pass both --apple-model HEX4 and --apple-device HEX12 (explicit arguments override saved binding for that run). Compare the battery levels with the original device app. Do not claim hardware validation based on synthetic fixtures. Authoring environment lacks Windows/.NET compiler; new fixtures are included but not run here.
+
+## Historical notes from v0.1.9
+
 # Monterey Battery Engine v0.1.9 — Hybrid experiment
 
 Based on v0.1.8, whose Windows build and fixtures succeeded. In the 09-smart log a connected bound AirPods Max lacked a reading despite a full 5-second passive scan: 25 received advertisements, zero decoded. This does not establish whether the radio missed the AirPods advertisements or the decoder rejected them. No claim that a faster start or active scanning guarantees success.

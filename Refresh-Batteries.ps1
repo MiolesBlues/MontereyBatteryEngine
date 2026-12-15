@@ -1,12 +1,14 @@
 param(
     [string]$OutputPath = (Join-Path $env:LOCALAPPDATA 'MontereyBatteryEngine\batteries.json'),
     [switch]$DeviceChanged,
-    [switch]$Hybrid
+    [switch]$Hybrid,
+    [switch]$Balanced
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Run BuildReadyToRun.ps1 first.' }
-$mode = if ($Hybrid) { '--hybrid' } else { '--smart' }
+if ($Hybrid -and $Balanced) { throw 'Choose one mode.' }
+$mode = if ($Balanced) { '--balanced' } else { '--hybrid' }
 $flags = @($mode, '--connected-only', '--cache-seconds', '15')
 if ($DeviceChanged) { $flags += '--refresh' }
 $raw = & $exe @flags
