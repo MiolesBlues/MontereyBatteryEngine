@@ -1,4 +1,4 @@
-# Monterey Battery Engine v0.2.3 — Gamepad support
+# Monterey Battery Engine v0.2.3.1 — Sony Bluetooth diagnostic hotfix
 
 Based on Windows-tested v0.2.2. All prior providers and CLI defaults remain intact. No new dependency. Experimental opt-in `--gamepads` adds read-only Sony HID input report decoding for VID 054C and PIDs 0CE6 (DualSense), 0DF2 (DualSense Edge), 05C4 and 09CC (DualShock 4). Full USB/BT reports only, validated collection, length and BT CRC; no output/feature reports are sent, no mode switch is attempted. Some Bluetooth controllers expose only short reports until another application enables extended mode; in this case charge is unavailable from this provider. Reported percentages are interval midpoints (5,15,...,95,100), resolution 10, not exact. Error states are omitted. Sony HID uses exact Windows container when available, otherwise interface hash; ports/transports may change the ID. Existing WGI remains enabled. Cross-provider merges require matching valid container IDs and gamepad classes; unresolved duplicates can remain. No matching by product name or VID/PID alone.
 
@@ -196,3 +196,14 @@ Protocol references (independent C# implementation of packet formats):
 - https://github.com/Sapd/HeadsetControl/blob/master/lib/devices/steelseries_arctis_nova_7.hpp
 - https://lists.openwall.net/linux-kernel/2026/11/25/121
 - https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/device-information-properties
+
+
+## v0.2.3.1: opt-in Sony Bluetooth enhanced reports
+
+`--sony-trace` implies `--gamepads` and reports input report IDs, lengths, counts, rejected full reports and activation outcome in diagnostics (no raw button/axis values). `--sony-enhanced` also implies `--gamepads`; it first attempts passive reads, then only for a known DualSense/Edge Bluetooth gamepad collection with a matching 41-byte feature report 0x05 requests that calibration report via GetFeature. This can switch the controller from basic report 0x01 to full report 0x31. Existing CRC, length and battery validation remain in place. No output or SetFeature commands. DS4 activation is not added. The live diagnostic flags cannot be combined with snapshot caching. Normal --gamepads and Refresh-Batteries remain passive. A missing reading now produces a concise report summary even without tracing. Read windows are bounded; synchronous OS feature I/O may exceed the requested stream timeout.
+
+**Warning:** Enhanced reports can break DirectInput in other apps; power off and turn on the controller to restore its basic mode. Close games before testing. Do not enable this automatically in a battery widget.
+
+Test first `BatteryEngine.exe --hybrid --connected-only --sony-trace --profile`, then `BatteryEngine.exe --hybrid --connected-only --sony-enhanced --sony-trace --profile`. Compare `diagnostics` and the controller reading. Power-cycle controller after testing if needed. No Windows compilation or hardware test in authoring environment.
+
+References: https://github.com/nondebug/dualsense/blob/main/dualsense-explorer.html ; https://github.com/Ohjurot/DualSense-Windows/blob/main/VS19_Solution/DualSenseWindows/src/DualSenseWindows/IO.cpp ; https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS

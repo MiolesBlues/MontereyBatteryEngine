@@ -227,11 +227,12 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
+        if(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")) args=args.Concat(new[]{"--gamepads"}).ToArray();
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
         if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset and gamepad fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--gamepads] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -251,6 +252,7 @@ static class Program
         bool profile=args.Contains("--profile");
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
+        if(cacheSeconds>0&&(args.Contains("--sony-enhanced")||args.Contains("--sony-trace"))){Console.Error.WriteLine("Sony diagnostic/activation modes require live scans; omit --cache-seconds");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
         bool smart=args.Contains("--smart"), hybrid=args.Contains("--hybrid"), refresh=args.Contains("--refresh");
         if(args.Contains("--history-file") && (!smart||string.IsNullOrWhiteSpace(Opt("--history-file")))){Console.Error.WriteLine("--history-file requires --smart and a path");return 2;}
@@ -261,7 +263,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.3",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.3.1",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -369,7 +371,7 @@ static class Program
         if(args.Contains("--logitech")){phase.Restart();devices.AddRange(Logitech.Scan(errors.Enqueue));perf?.Mark("logitech",phase.Elapsed.TotalMilliseconds);}
         if(args.Contains("--usb-headsets")){phase.Restart();devices.AddRange(UsbHeadsets.Scan(errors.Enqueue));perf?.Mark("usbHeadsets",phase.Elapsed.TotalMilliseconds);}
         if(args.Contains("--gamepads")){
-            phase.Restart();devices.AddRange(GamepadBattery.ScanSony(errors.Enqueue));
+            phase.Restart();devices.AddRange(GamepadBattery.ScanSony(errors.Enqueue,args.Contains("--sony-enhanced"),args.Contains("--sony-trace")));
             devices=MergeControllers(devices);
             // XInput slot IDs cannot be mapped reliably to WGI/HID identities. Only use it when there is no connected controller already discovered.
             if(!args.Contains("--xinput")&&!devices.Any(d=>d.Connected==true&&(d.Kind=="controller"||DeviceClassification.Apply(d).DeviceClass=="gamepad")))devices.AddRange(GamepadBattery.ScanXInput(errors.Enqueue));

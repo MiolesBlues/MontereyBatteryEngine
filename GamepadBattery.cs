@@ -7,7 +7,8 @@ using HidSharp;
 using HidSharp.Reports;
 namespace Monterey.Batteries;
 
-// Read input reports only. No output/feature reports, no mode switches or pairing.
+// Passive by default. Explicit opt-in can request Sony calibration feature 0x05 on Bluetooth DualSense.
+// No output reports, SetFeature, pairing, LED or haptic commands.
 internal static class GamepadBattery
 {
     static string? Name(int pid)=>pid switch {0x0CE6=>"DualSense",0x0DF2=>"DualSense Edge",0x05C4=>"DualShock 4",0x09CC=>"DualShock 4 v2",_=>null};
@@ -37,7 +38,12 @@ internal static class GamepadBattery
         if(level>10)return null;
         return new("main",Math.Min(100,level*10+5),cable,10);
     }
-    public static List<Device> ScanSony(Action<string> diagnostic){
+    static int NormalizeLength(byte id,int count,bool fullUsb,bool fullBt,byte extended){
+        if(id==1&&fullUsb&&!fullBt&&count>=64)return 64;
+        if(id==extended&&fullBt&&count>=78)return 78;
+        return 0;
+    }
+    public static List<Device> ScanSony(Action<string> diagnostic,bool enhanced=false,bool trace=false){
         var result=new List<Device>();var timer=Stopwatch.StartNew();
         try{foreach(var d in DeviceList.Local.GetHidDevices()){
             if(timer.ElapsedMilliseconds>=4000){diagnostic("Sony HID scan budget reached");break;}
@@ -49,26 +55,52 @@ internal static class GamepadBattery
                 bool Has(byte id,int length)=>desc.TryGetReport(ReportType.Input,id,out var r)&&r.Length==length&&GamepadCollection(r.DeviceItem);
                 bool fullBt=Has(extended,78),fullUsb=Has(1,64);
                 if(!fullUsb&&!fullBt)continue;
-                int size=d.GetMaxInputReportLength();if(size<64||size>512)continue;
+                int size=d.GetMaxInputReportLength();if(size<64||size>4096)continue;
                 Guid? cid=Native.ContainerForInterface(d.DevicePath);
                 string id=cid is Guid g?$"controller-container:{g:D}":"sony-hid:"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(d.DevicePath.ToUpperInvariant())))[..24].ToLowerInvariant();
                 if(result.Any(x=>x.Id==id&&x.Reading!=null))continue;
                 Cell? cell=null;
+                var seen=new Dictionary<(byte Id,int Length),int>();int rejected=0;
+                string activation="not-requested";
                 if(d.TryOpen(out var stream)){
                     using(stream){
-                        var local=Stopwatch.StartNew();var buffer=new byte[size];
-                        try{while(local.ElapsedMilliseconds<800&&timer.ElapsedMilliseconds<4000){
-                            stream.ReadTimeout=Math.Max(1,Math.Min(800-(int)local.ElapsedMilliseconds,4000-(int)timer.ElapsedMilliseconds));
-                            int count=stream.Read(buffer,0,buffer.Length);if(count<=0)break;
-                            // Windows may pad a report to the collection's max report length.
-                            // ID 1 is only accepted as USB-size when the collection has no extended BT report.
-                            if(buffer[0]==1&&fullUsb&&!fullBt&&count>=64)count=64;
-                            else if(buffer[0]==extended&&fullBt&&count>=78)count=78;
-                            else continue;
-                            cell=Decode(d.ProductID,buffer.AsSpan(0,count));if(cell!=null)break;
-                        }}catch(TimeoutException){}catch(IOException ex){diagnostic($"Sony HID {name}: {ex.Message}");}
+                        var buffer=new byte[size];
+                        void ReadWindow(int milliseconds){
+                            var local=Stopwatch.StartNew();
+                            try{while(cell==null&&local.ElapsedMilliseconds<milliseconds&&timer.ElapsedMilliseconds<4000){
+                                stream.ReadTimeout=Math.Max(1,Math.Min(milliseconds-(int)local.ElapsedMilliseconds,4000-(int)timer.ElapsedMilliseconds));
+                                int count=stream.Read(buffer,0,buffer.Length);if(count<=0)break;
+                                var key=(buffer[0],count);seen[key]=seen.GetValueOrDefault(key)+1;
+                                int length=NormalizeLength(buffer[0],count,fullUsb,fullBt,extended);
+                                if(length==0)continue;
+                                cell=Decode(d.ProductID,buffer.AsSpan(0,length));if(cell==null)rejected++;
+                            }}catch(TimeoutException){}catch(IOException ex){diagnostic($"Sony HID {name}: {ex.Message}");}
+                        }
+                        // First try passive input. Only opt-in, known DualSense/Edge BT collections
+                        // advertising feature 0x05 may switch modes. No output writes.
+                        bool canActivate=enhanced&&fullBt&&IsSense(d.ProductID);
+                        ReadWindow(canActivate?180:800);
+                        if(cell==null&&canActivate&&timer.ElapsedMilliseconds<4000){
+                            activation="unsupported-descriptor";
+                            if(desc.TryGetReport(ReportType.Feature,0x05,out var feature)&&feature.Length==41&&GamepadCollection(feature.DeviceItem)){
+                                int n=d.GetMaxFeatureReportLength();
+                                if(n>=41&&n<=512){
+                                    var calibration=new byte[n];calibration[0]=0x05;
+                                    try{
+                                        stream.ReadTimeout=800;stream.WriteTimeout=800;
+                                        stream.GetFeature(calibration);
+                                        activation="feature-05-read";
+                                    }catch(Exception e){activation="feature-05-failed";diagnostic($"Sony HID {name}: calibration read failed: {e.Message}");}
+                                }
+                            }
+                            ReadWindow(1200);
+                        }else if(cell!=null&&canActivate)activation="already-readable";
                     }
-                }else diagnostic($"Sony HID {name}: interface busy or inaccessible");
+                }else{activation="open-failed";diagnostic($"Sony HID {name}: interface busy or inaccessible");}
+                if(trace||cell==null){
+                    string summary=seen.Count==0?"none":string.Join(", ",seen.OrderBy(k=>k.Key.Id).ThenBy(k=>k.Key.Length).Select(k=>$"0x{k.Key.Id:X2}/{k.Key.Length}B x{k.Value}"));
+                    diagnostic($"Sony HID {name}: USB={fullUsb}, BT={fullBt}, maxInput={size}, reports={summary}, rejectedFull={rejected}, activation={activation}, battery={(cell==null?"unavailable":"reported")}");
+                }
                 Reading? reading=cell==null?null:new("sony-hid",new[]{cell},cid.HasValue?"device-container":"hid-interface",$"054C:{d.ProductID:X4}");
                 var item=new Device(id,name,"controller",true,reading==null?"unavailable":"reported",reading,Array.Empty<Reading>(),ContainerId:cid,DeviceClass:"gamepad",DeviceClassSource:"hid-model");
                 int idx=result.FindIndex(x=>x.Id==id);if(idx<0)result.Add(item);else if(reading!=null)result[idx]=item;
@@ -90,6 +122,7 @@ internal static class GamepadBattery
         return result;
     }
     public static void SelfTest(){
+        if(NormalizeLength(1,78,false,true,0x31)!=0||NormalizeLength(0x31,78,false,true,0x31)!=78||NormalizeLength(0x31,77,false,true,0x31)!=0||NormalizeLength(1,64,true,false,0x31)!=64)throw new Exception("Sony report framing fixture");
         byte[] u=new byte[64];u[0]=1;u[53]=0x16;
         if(Decode(0x0CE6,u)!=new Cell("main",65,true,10)||Decode(0x0DF2,u)?.Percent!=65)throw new Exception("DualSense USB fixture");
         u[53]=0xA0;if(Decode(0x0CE6,u)!=null)throw new Exception("DualSense error fixture");
