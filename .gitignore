@@ -1,0 +1,39 @@
+# .NET and Visual Studio
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+*.rsuser
+*.pdb
+*.dll
+*.exe
+*.lib
+*.obj
+*.ilk
+*.exp
+
+# Local build and publish outputs
+/publish/
+/publish-r2r/
+/native-build*/
+/build/
+/out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+# Device data and local diagnostics (never publish)
+/benchmark*/
+/Benchmark*/
+benchmark*.csv
+*.log
+*.lock
+*.tmp
+batteries.json
+apple-binding.json
+provider-history*.json
+/cache/
+*.local.json
+.env
+.env.*

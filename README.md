@@ -1,5 +1,7 @@
 # Monterey Battery Engine v0.2.7 — native event bridge integration kit
 
+> **Repository status (15 December 2026):** The original v0.2.7 C# engine, its self-test fixtures, native MSVC static-library build, and direct JSON publication were verified on Windows. The C++ bridge is not yet linked into Monterey Core; live event delivery and silent end-to-end operation remain unverified. The current repository imports all saved release snapshots with privacy-sanitized test data. These sanitized sources have not been rebuilt here. See [history](HISTORY.md), [compatibility](COMPATIBILITY.md), and [native integration](native/INTEGRATION.md).
+
 The PowerShell scheduled refresh from v0.2.6 can briefly display a console even with `-WindowStyle Hidden`. This release adds an optional native C++ integration module and a direct snapshot publication command to the existing C# engine. No provider algorithms or JSON schema changed. No service, task, resident executable, or driver is installed by building this package.
 
 ## Build and validate the engine
