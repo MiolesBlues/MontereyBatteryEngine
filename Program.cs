@@ -181,8 +181,9 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
+        if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
         if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive and cache fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -203,7 +204,7 @@ static class Program
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
-        var cacheKey=JsonSerializer.Serialize(new{version="0.1.5",seconds,adaptive,model,appleDevice,noBle=args.Contains("--no-ble"),noGatt=args.Contains("--no-gatt"),passive=args.Contains("--passive-ble"),connectedOnly=args.Contains("--connected-only")},json);
+        var cacheKey=JsonSerializer.Serialize(new{version="0.1.6",seconds,adaptive,model,appleDevice,noBle=args.Contains("--no-ble"),noGatt=args.Contains("--no-gatt"),passive=args.Contains("--passive-ble"),connectedOnly=args.Contains("--connected-only")},json);
         if(cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var scanPlan=adaptive?new TaskCompletionSource<ScanPlan>(TaskCreationOptions.RunContinuationsAsynchronously):null;

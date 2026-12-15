@@ -26,3 +26,21 @@ The previous benchmark on one PC found active 1s yielded all three connected bat
 Benchmark.ps1 now adds adaptive-5, passive-1 and passive-adaptive to the original six scenarios. Use `-Runs 10` for more evidence. Cache can be tested separately by running the same command twice within its TTL. Compare completeness and accuracy, not exit code alone.
 
 Windows compile/runtime of v0.1.5 not tested in the authoring environment. Added deterministic fixtures for adaptive matching and TTL.
+
+## v0.1.6: Balanced profile and ReadyToRun experiment
+
+The 45-run v0.1.5 benchmark found passive-adaptive to be the fastest mode with 5/5 complete readings: 1.899 s external wall time, 771.88 ms CPU and 68.29 MiB peak working set. Five repetitions do not establish production reliability. Fixed 1-second active and passive scans missed AirPods in 2/5 and 1/5 runs respectively.
+
+`--balanced` is shorthand for `--adaptive --passive-ble`. It preserves the existing 5-second default BLE deadline, GATT, and explicit options. It does not enable caching or change old defaults. The default Apple binding remains an estimate, not authenticated identity.
+
+Build both variants from the same directory:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -BuildComparison -Runs 10
+```
+
+ReadyToRun is framework-dependent, targets win-x64 by default (win-arm64 optional), and may download build packs. No trimming, Native AOT or changes to Bluetooth logic. It writes to `publish-r2r` separately, so normal `publish` remains available. The comparison interleaves four modes (normal/R2R, balanced/no BLE), profiles live scans without snapshot cache, and saves raw JSON and CSV. `OutsideEngineMs` includes overhead outside the internal timer, not pure JIT time. Compare reading completeness as well as time, CPU and peak RAM; no-BLE is a diagnostic control, not a full monitoring mode. R2R can increase binary size or RAM and is not guaranteed to win. Both builds require Windows testing. Previous fixtures unchanged.
+
+See https://learn.microsoft.com/dotnet/core/deploying/ready-to-run

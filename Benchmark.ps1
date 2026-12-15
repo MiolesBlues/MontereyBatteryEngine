@@ -1,6 +1,7 @@
 param(
     [ValidateRange(1,20)][int]$Runs = 3,
-    [ValidateRange(15,300)][int]$TimeoutSeconds = 60
+    [ValidateRange(15,300)][int]$TimeoutSeconds = 60,
+    [switch]$BuildComparison
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish\BatteryEngine.exe'
@@ -16,6 +17,16 @@ $modes = @(
     @{Name='passive-1'; Args='--scan-seconds 1 --passive-ble'},
     @{Name='passive-adaptive'; Args='--scan-seconds 5 --adaptive --passive-ble'}
 )
+if ($BuildComparison) {
+    $r2r = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
+    if (-not (Test-Path -LiteralPath $r2r)) { throw 'Run BuildReadyToRun.ps1 first.' }
+    $modes = @(
+        @{Name='normal-balanced'; Args='--balanced --scan-seconds 5'; Exe=$exe},
+        @{Name='r2r-balanced'; Args='--balanced --scan-seconds 5'; Exe=$r2r},
+        @{Name='normal-no-ble'; Args='--no-ble'; Exe=$exe},
+        @{Name='r2r-no-ble'; Args='--no-ble'; Exe=$r2r}
+    )
+}
 $folder = Join-Path $PSScriptRoot ('benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
 $rows = @()
@@ -25,6 +36,7 @@ for ($run=1; $run -le $Runs; $run++) {
         Write-Host "Run $run/$Runs : $($mode.Name)"
         $start = New-Object System.Diagnostics.ProcessStartInfo
         $start.FileName = $exe
+        if ($mode.ContainsKey('Exe')) { $start.FileName = $mode.Exe }
         $start.Arguments = '--profile --connected-only ' + $mode.Args
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
@@ -71,6 +83,7 @@ for ($run=1; $run -le $Runs; $run++) {
             Run=$run; Mode=$mode.Name; OK=$ok; Problem=$problem; ExitCode=$exit
             ExternalWallMs=[math]::Round($clock.Elapsed.TotalMilliseconds,2)
             EngineWallMs=$doc.performance.wallMs; CpuMs=$doc.performance.cpuMs
+            OutsideEngineMs=$(if ($ok) { [math]::Round($clock.Elapsed.TotalMilliseconds - $doc.performance.wallMs,2) })
             PeakRamMiB=$doc.performance.peakWorkingSetMiB; PrivateMiB=$doc.performance.privateMiB
             BleMs=$doc.performance.phasesMs.ble; ClassicMs=$doc.performance.phasesMs.inventoryClassic
             LeMs=$doc.performance.phasesMs.inventoryLE; PnpMs=$doc.performance.phasesMs.pnp
