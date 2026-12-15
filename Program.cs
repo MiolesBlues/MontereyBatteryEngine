@@ -151,7 +151,7 @@ static class Program
         .Distinct(ReadingComparer.Instance)
         .OrderBy(r=>r.Identity.Contains("unverified"))
         .ThenByDescending(r=>r.Cells.Any(c=>c.Part is "left" or "right" or "case"))
-        .ThenBy(r=>r.Source switch{"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3})
+        .ThenBy(r=>r.Source switch{"samsung-rfcomm" or "sony-mdr"=>-1,"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3})
         .ToArray();
     static Device[] MergeBluetooth(IEnumerable<Device> endpoints) => endpoints.GroupBy(d=>d.Id).Select(g=>{
         bool? connected=g.Any(e=>e.Connected==true)?true:g.All(e=>e.Connected==false)?false:null;
@@ -159,7 +159,7 @@ static class Program
         var ordered=connected==false?Array.Empty<Reading>():OrderReads(readings);
         var main=ordered.FirstOrDefault();
         var first=g.OrderByDescending(e=>e.Connected==true).ThenBy(e=>e.Name,StringComparer.Ordinal).First();
-        var classified=g.Where(e=>e.DeviceClass!="unknown").OrderBy(e=>e.DeviceClassSource switch {"apple-model"=>0,"windows-category"=>1,"bluetooth-cod"=>2,_=>3}).FirstOrDefault();
+        var classified=g.Where(e=>e.DeviceClass!="unknown").OrderBy(e=>e.DeviceClassSource switch {"apple-model" or "vendor-model"=>0,"windows-category"=>1,"bluetooth-cod"=>2,_=>3}).FirstOrDefault();
         return first with {DeviceClass=classified?.DeviceClass??"unknown",DeviceClassSource=classified?.DeviceClassSource??"unknown",Connected=connected,Status=connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",Reading=main,Alternatives=ordered.Skip(1).ToArray(),Addresses=g.SelectMany(e=>e.Addresses??Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(a=>a,StringComparer.Ordinal).ToArray()};
     }).ToArray();
     static List<Device> MergeControllers(List<Device> devices){
@@ -227,12 +227,13 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
+        if(args.Contains("--vendor-headsets")) args=args.Concat(new[]{"--samsung-buds","--sony-headsets"}).ToArray();
         if(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")) args=args.Concat(new[]{"--gamepads"}).ToArray();
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset and gamepad fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();VendorHeadsets.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset, gamepad and vendor RFCOMM fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--vendor-headsets] [--samsung-buds] [--sony-headsets] [--vendor-trace] [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -252,7 +253,7 @@ static class Program
         bool profile=args.Contains("--profile");
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
-        if(cacheSeconds>0&&(args.Contains("--sony-enhanced")||args.Contains("--sony-trace"))){Console.Error.WriteLine("Sony diagnostic/activation modes require live scans; omit --cache-seconds");return 2;}
+        if(cacheSeconds>0&&(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")||args.Contains("--vendor-trace"))){Console.Error.WriteLine("Diagnostic/activation modes require live scans; omit --cache-seconds");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
         bool smart=args.Contains("--smart"), hybrid=args.Contains("--hybrid"), refresh=args.Contains("--refresh");
         if(args.Contains("--history-file") && (!smart||string.IsNullOrWhiteSpace(Opt("--history-file")))){Console.Error.WriteLine("--history-file requires --smart and a path");return 2;}
@@ -263,7 +264,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.3.3",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.4",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -362,6 +363,22 @@ static class Program
             var ordered=OrderReads(reads);
             var main=ordered.FirstOrDefault();var name=g.Select(e=>e.Name).FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n))??"Bluetooth device";
             bluetooth.Add(DeviceClassification.Apply(new(Identity.Key(g.Key,cid),name,"bluetooth",connected,connected==false?"disconnected":main==null?"unavailable":main.Identity.Contains("unverified")?"estimated-identity":"reported",main,ordered.Skip(1).ToArray(),new[]{g.Key},cid),g.SelectMany(e=>e.Categories??Array.Empty<string>()),nativeClasses.TryGetValue(g.Key,out var codes)?codes:null));
+        }
+        if(args.Contains("--samsung-buds")||args.Contains("--sony-headsets")){
+            var vendorTimer=Stopwatch.StartNew();
+            // Merge directly by paired endpoint address, never by name alone.
+            var targets=inventory[0].Where(e=>e.Connected==true).Select(e=>VendorHeadsets.Select(e.Name,e.Address,args.Contains("--samsung-buds"),args.Contains("--sony-headsets"))).Where(t=>t!=null).Select(t=>t!).GroupBy(t=>t.Address).Select(g=>g.First()).ToArray();
+            // Sequential RFCOMM sessions, bounded per device; at most 4 per invocation.
+            foreach(var t in targets.Take(4)){
+                var r=await VendorHeadsets.Query(t,errors.Enqueue,args.Contains("--vendor-trace"));
+                if(r==null)continue;
+                int i=bluetooth.FindIndex(d=>d.Addresses?.Contains(t.Address)==true&&d.Connected==true);
+                if(i<0)continue;var d=bluetooth[i];
+                var all=OrderReads((d.Reading==null?d.Alternatives:new[]{d.Reading!}.Concat(d.Alternatives)).Append(r));
+                bluetooth[i]=d with {Reading=all[0],Alternatives=all.Skip(1).ToArray(),Status="reported",DeviceClass="headphones",DeviceClassSource="vendor-model"};
+            }
+            if(targets.Length>4)errors.Enqueue("Vendor headset session limit reached");
+            perf?.Mark("vendorHeadsets",vendorTimer.Elapsed.TotalMilliseconds);
         }
         devices.AddRange(MergeBluetooth(bluetooth));
         perf?.Mark("merge",phase.Elapsed.TotalMilliseconds);

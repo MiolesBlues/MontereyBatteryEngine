@@ -5,7 +5,8 @@ param(
     [switch]$Balanced,
     [switch]$Logitech,
     [switch]$UsbHeadsets,
-    [switch]$Gamepads
+    [switch]$Gamepads,
+    [switch]$VendorHeadsets
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
@@ -16,6 +17,7 @@ $flags = @($mode, '--connected-only', '--cache-seconds', '15')
 if ($Logitech) { $flags += '--logitech' }
 if ($UsbHeadsets) { $flags += '--usb-headsets' }
 if ($Gamepads) { $flags += '--gamepads' }
+if ($VendorHeadsets) { $flags += '--vendor-headsets' }
 if ($DeviceChanged) { $flags += '--refresh' }
 $raw = & $exe @flags
 if ($LASTEXITCODE -ne 0) { throw "BatteryEngine exit code $LASTEXITCODE; previous snapshot preserved." }

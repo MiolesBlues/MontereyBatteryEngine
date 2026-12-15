@@ -1,3 +1,19 @@
+# Monterey Battery Engine v0.2.4 — vendor Bluetooth headsets
+
+Based on hardware-tested v0.2.3.3. Adds Samsung status decoding and Sony MDR battery-only RFCOMM sessions. These are experimental and opt-in. See COMPATIBILITY.md for the complete explicit allowlists and conditional generic support.
+
+Build: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1`
+
+Run: `.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --usb-headsets --gamepads --vendor-headsets --profile`
+
+Individual flags: `--samsung-buds`, `--sony-headsets`, `--vendor-headsets` (both), `--vendor-trace` (extra diagnostics with a provider flag, no snapshot cache). `Refresh-Batteries.ps1 -VendorHeadsets` opts in to these providers without automatically enabling Sony gamepad enhanced mode.
+
+RFCOMM opens only on currently connected paired classic endpoints, exact known model name and matching SDP service. Samsung receives status only, verifies framing/CRC, omits unavailable cells and ambiguous zero case. No manager handshake or settings commands. Sony verifies protocol generation using the documented 4/8-byte hello response before issuing the selected generation battery GET; no cross-generation opcode probing. Acknowledges transport packets; never sets settings. Reads merge into existing paired endpoint by address, then existing ContainerId deduplication. No new dependencies. Limit 6 seconds per headset, at most four sessions; no resident process. A vendor channel may be busy if another companion app uses it. No assumption of fresh data from a silent device; existing standard providers remain fallback. JSON schema remains 2; cache keys include both new provider flags. New source labels samsung-rfcomm and sony-mdr. `step: 1` is protocol encoding resolution, not metrological accuracy.
+
+Public Buds2 status capture and synthetic framing/checksum, split/coalesced packet, Sony hello version guard and battery fixtures added. Independent CRC computation checked against the public capture; Windows compilation and C# fixtures have not been executed in this environment. No hardware verification of these RFCOMM providers yet. Existing v0.2.3.3 behavior is preserved when the new flags are absent.
+
+---
+
 # Monterey Battery Engine v0.2.3.3 — Sony feature buffer fix
 
 Based on Windows-tested v0.2.2. All prior providers and CLI defaults remain intact. No new dependency. Experimental opt-in `--gamepads` adds read-only Sony HID input report decoding for VID 054C and PIDs 0CE6 (DualSense), 0DF2 (DualSense Edge), 05C4 and 09CC (DualShock 4). Full USB/BT reports only, validated collection, length and BT CRC; no output/feature reports are sent, no mode switch is attempted. Some Bluetooth controllers expose only short reports until another application enables extended mode; in this case charge is unavailable from this provider. Reported percentages are interval midpoints (5,15,...,95,100), resolution 10, not exact. Error states are omitted. Sony HID uses exact Windows container when available, otherwise interface hash; ports/transports may change the ID. Existing WGI remains enabled. Cross-provider merges require matching valid container IDs and gamepad classes; unresolved duplicates can remain. No matching by product name or VID/PID alone.
