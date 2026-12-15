@@ -1,4 +1,4 @@
-# Monterey Battery Engine v0.2.3.1 — Sony Bluetooth diagnostic hotfix
+# Monterey Battery Engine v0.2.3.2 — Sony Windows feature-report compatibility
 
 Based on Windows-tested v0.2.2. All prior providers and CLI defaults remain intact. No new dependency. Experimental opt-in `--gamepads` adds read-only Sony HID input report decoding for VID 054C and PIDs 0CE6 (DualSense), 0DF2 (DualSense Edge), 05C4 and 09CC (DualShock 4). Full USB/BT reports only, validated collection, length and BT CRC; no output/feature reports are sent, no mode switch is attempted. Some Bluetooth controllers expose only short reports until another application enables extended mode; in this case charge is unavailable from this provider. Reported percentages are interval midpoints (5,15,...,95,100), resolution 10, not exact. Error states are omitted. Sony HID uses exact Windows container when available, otherwise interface hash; ports/transports may change the ID. Existing WGI remains enabled. Cross-provider merges require matching valid container IDs and gamepad classes; unresolved duplicates can remain. No matching by product name or VID/PID alone.
 
@@ -207,3 +207,11 @@ Protocol references (independent C# implementation of packet formats):
 Test first `BatteryEngine.exe --hybrid --connected-only --sony-trace --profile`, then `BatteryEngine.exe --hybrid --connected-only --sony-enhanced --sony-trace --profile`. Compare `diagnostics` and the controller reading. Power-cycle controller after testing if needed. No Windows compilation or hardware test in authoring environment.
 
 References: https://github.com/nondebug/dualsense/blob/main/dualsense-explorer.html ; https://github.com/Ohjurot/DualSense-Windows/blob/main/VS19_Solution/DualSenseWindows/src/DualSenseWindows/IO.cpp ; https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS
+
+## v0.2.3.2: Windows feature report compatibility
+
+The previous exact 41-byte reconstructed descriptor check can block activation on Windows. The new opt-in policy validates the Sony VID/PID and full Bluetooth gamepad input collection, requires observed basic input and no extended input, and uses the collection's maximum feature report length (bounded to 512 bytes). It requests calibration 0x05 (minimum 41 bytes), then pairing/serial information 0x09 (minimum 20 bytes) only if basic input continues and no extended report has arrived. Windows can reject unavailable report IDs; failures are reported. No SetFeature or output reports are sent, and no feature payloads are logged. Trace includes maximum feature length and reconstructed per-ID lengths/collection information. Passive mode remains unchanged in activation behavior. CRC and input battery decoding remain unchanged.
+
+Sources: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature ; https://github.com/nondebug/dualsense/blob/main/report-descriptor-bluetooth.txt ; https://skia.googlesource.com/third_party/sdl/+/6f452e2eb72e0fca976afdca95f1aba35adef6f8/src/joystick/hidapi/SDL_hidapi_ps5.c ; https://github.com/todbot/win-hid-dump
+
+Run `BatteryEngine.exe --hybrid --connected-only --sony-enhanced --sony-trace --profile` with games closed. Then try passive `--sony-trace` before reconnecting. Switching modes can affect games until the controller is power-cycled. No Windows build or hardware validation performed for this version.
