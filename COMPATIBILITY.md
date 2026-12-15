@@ -1,4 +1,6 @@
-# Monterey Battery Engine v0.2.5 — compatibility inventory
+# Monterey Battery Engine v0.2.6 — compatibility inventory
+
+No new hardware protocols in v0.2.6. AAP fallback confirmed on Windows v0.2.5; live AAP still unverified.
 
 Status: hardware-confirmed means observed on the user's Windows machine, not independently certified for every firmware. Experimental means a parser/provider or explicit candidate is present; it is not a hardware guarantee. Generic protocols have no finite model list. All listed vendor-specific candidates require matching identifiers/service, available data and access.
 

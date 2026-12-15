@@ -1,3 +1,42 @@
+# Monterey Battery Engine v0.2.6 — scheduled refresh and event hints
+
+Based on v0.2.5, which compiled and passed all fixtures on the user's Windows PC. AAP transport was not present; BLE fallback was observed. No provider algorithms changed in this version. All vendor flags remain optional. No service, resident custom process, driver or WMI permanent consumer is installed.
+
+## Build and one-shot refresh
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Refresh-Batteries.ps1 -Live -Logitech -UsbHeadsets -Gamepads -VendorHeadsets
+```
+
+`-Live` bypasses the 15-second snapshot cache without forcing full BLE discovery; the Hybrid provider policy still handles new devices and periodic discovery. `-DeviceChanged` explicitly requests full refresh via `--refresh` and bypasses cache. The output path defaults to `%LOCALAPPDATA%\MontereyBatteryEngine\batteries.json`. A writer lock serializes acquisition and atomic file publication for the same path, including manual and scheduled runs. The lock file can remain on disk; the open handle, not the file's existence, is the lock. A failed scan/invalid JSON leaves the previous snapshot unchanged. Consumers should check `observedAt`, `status` and `reading`; an old file is not proof of a current connection. A successful snapshot may legitimately contain unavailable readings. No per-device stale value is invented. Do not delete the lock file during an update. Old refresh scripts do not honor this output lock; retire older writers before integration.
+
+## Optional Task Scheduler registration (Windows PowerShell 5.1)
+
+Move the built folder to a stable location before installation. Use a normal user shell; policies may restrict task registration. No administrator privileges are requested by the script. `-Action Preview` prints the planned task XML and makes no changes. `-Action Install` explicitly creates/updates a per-user task named `MontereyBatteryRefresh-<SID>`; it runs the script in this exact folder as the current logged-in user, least privilege, without a stored password. `-Action Status` is the default and is read-only. The install flags replace the task configuration, so pass the desired flags each time.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Preview -Logitech -UsbHeadsets -Gamepads -VendorHeadsets
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Install -IntervalMinutes 1 -Logitech -UsbHeadsets -Gamepads -VendorHeadsets
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Run
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Status
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1 -Action Remove
+```
+
+Triggers: indefinite periodic time trigger (1–60 minutes; default 1), user logon, session unlock, existing enabled Kernel-PnP/Configuration events 410/420 and System Power-Troubleshooter event 1. PnP and resume hints can be disabled with `-NoPnpEvents` / `-NoResumeEvents`. Channels are not enabled or modified. Event hints are delayed three seconds to allow device state to settle; logon delay five seconds. PnP events may include unrelated devices. **These logs are not an authoritative Bluetooth connection/disconnection feed** and do not necessarily record USB or Bluetooth events for every device. Some wake modes do not log event 1. Periodic refresh is the fallback; timing is best effort, not a hard latency guarantee. IgnoreNew avoids parallel task instances and queue buildup; events during a scan may be dropped and are covered by later refresh. Does not wake the machine, can run on battery power, stops at a two-minute task execution limit. Does not run when the user has logged out. PowerShell window hidden requested, but a brief console flash is possible. Task removal stops the task and preserves JSON, history and bindings. No change to system-wide execution policy; process-only Bypass is used for these local scripts. Only install scripts you trust.
+
+Optional flags: `-Logitech -UsbHeadsets -Gamepads -VendorHeadsets -AppleAap`. AAP requires an already functioning driver. Sony Enhanced activation is deliberately not exposed by the scheduled task because it may affect games; passive gamepad scans can show unavailable. Experimental RFCOMM/AAP providers remain opt-in and may conflict with other vendor clients. For ordinary use omit flags for hardware you do not own.
+
+## Integration contract
+
+Monterey should read the atomic JSON snapshot rather than launch one engine per widget. Existing host notifications can request a scheduled run via `BatteryRefreshTask.ps1 -Action Run` (does not wait for completion), or invoke `Refresh-Batteries.ps1 -DeviceChanged` directly with the same provider flags. For truly immediate Bluetooth connection changes, a future host can maintain a WinRT DeviceWatcher in its existing process and debounce notification calls; this release does not install such a watcher. Read `observedAt` before and after the test to confirm publication, not just process exit.
+
+Validation: source changes and ZIP integrity checked; C# changes limited to version/cache key. Windows Task Scheduler registration, actual event delivery, PowerShell execution and Windows compilation of v0.2.6 have NOT been tested in the authoring environment. Test Preview, Install, Run, Status, unplug/reconnect and Remove on Windows. If registration fails due to event channel policy, retry with both No*Events flags; periodic and session triggers remain. No claims of guaranteed immediate Bluetooth events.
+
+References: https://learn.microsoft.com/en-us/windows/win32/taskschd/trigger-types ; https://learn.microsoft.com/en-us/windows/win32/taskschd/repetitionpattern-duration ; https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks ; https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-multipleinstancespolicy-settingstype-element
+
+---
+
 # Monterey Battery Engine v0.2.5 — optional Apple AAP
 
 Based on v0.2.4.1 (CS0136 fixed). The patched v0.2.4 compiled and passed fixtures on Windows, including RFCOMM fixtures, but no Samsung/Sony headset hardware was present. AAP is **experimental** and disabled by default. Windows public user-mode Bluetooth sockets expose RFCOMM, not the BR/EDR L2CAP PSM 0x1001 used by AAP. This release adds a decoder and an optional transport for an already installed, working MagicAAP profile driver. It does NOT ship, install, sign or enable any driver; do not disable Secure Boot, driver integrity enforcement or other security features for this engine. Without a compatible driver there is no live AAP access. Existing BLE/GATT/PnP remain available; no exact value is fabricated.
