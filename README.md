@@ -1,4 +1,4 @@
-# Monterey Battery Engine v0.2.3.2 — Sony Windows feature-report compatibility
+# Monterey Battery Engine v0.2.3.3 — Sony feature buffer fix
 
 Based on Windows-tested v0.2.2. All prior providers and CLI defaults remain intact. No new dependency. Experimental opt-in `--gamepads` adds read-only Sony HID input report decoding for VID 054C and PIDs 0CE6 (DualSense), 0DF2 (DualSense Edge), 05C4 and 09CC (DualShock 4). Full USB/BT reports only, validated collection, length and BT CRC; no output/feature reports are sent, no mode switch is attempted. Some Bluetooth controllers expose only short reports until another application enables extended mode; in this case charge is unavailable from this provider. Reported percentages are interval midpoints (5,15,...,95,100), resolution 10, not exact. Error states are omitted. Sony HID uses exact Windows container when available, otherwise interface hash; ports/transports may change the ID. Existing WGI remains enabled. Cross-provider merges require matching valid container IDs and gamepad classes; unresolved duplicates can remain. No matching by product name or VID/PID alone.
 
@@ -215,3 +215,7 @@ The previous exact 41-byte reconstructed descriptor check can block activation o
 Sources: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature ; https://github.com/nondebug/dualsense/blob/main/report-descriptor-bluetooth.txt ; https://skia.googlesource.com/third_party/sdl/+/6f452e2eb72e0fca976afdca95f1aba35adef6f8/src/joystick/hidapi/SDL_hidapi_ps5.c ; https://github.com/todbot/win-hid-dump
 
 Run `BatteryEngine.exe --hybrid --connected-only --sony-enhanced --sony-trace --profile` with games closed. Then try passive `--sony-trace` before reconnecting. Switching modes can affect games until the controller is power-cycled. No Windows build or hardware validation performed for this version.
+
+## v0.2.3.3: Feature buffer regression fix
+
+A physical DualSense on Windows reported maxFeature=547 for both 0x05 and 0x09. The prior 512-byte cap rejected both requests before I/O. The cap is now 4096 bytes (matching the existing input buffer cap); the exact OS-reported size is allocated. Added positive regression fixtures for 547 bytes for both IDs and boundary tests at 4096/4097. Sony VID/PID, Bluetooth collection, observed basic input and explicit opt-in restrictions remain. The 512-byte restriction described in the historical v0.2.3.2 section is superseded. No feature payloads logged; no output or SetFeature commands. Windows build and actual activation still require validation.

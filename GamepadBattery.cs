@@ -47,7 +47,7 @@ internal static class GamepadBattery
     // collection feature buffer size, not an exact reconstructed per-report length.
     // Only the two documented GET_REPORT IDs on a validated Sony BT gamepad are allowed.
     static bool CanReadFeature(int pid,bool fullBt,int maxFeature,byte reportId)=>
-        IsSense(pid)&&fullBt&&maxFeature<=512&&(reportId switch {
+        IsSense(pid)&&fullBt&&maxFeature<=4096&&(reportId switch {
             0x05=>maxFeature>=41,0x09=>maxFeature>=20,_=>false
         });
     public static List<Device> ScanSony(Action<string> diagnostic,bool enhanced=false,bool trace=false){
@@ -145,7 +145,7 @@ internal static class GamepadBattery
         return result;
     }
     public static void SelfTest(){
-        if(!CanReadFeature(0x0CE6,true,64,0x05)||!CanReadFeature(0x0DF2,true,64,0x09)||!CanReadFeature(0x0CE6,true,41,0x05)||CanReadFeature(0x0CE6,true,40,0x05)||CanReadFeature(0x0CE6,true,19,0x09)||CanReadFeature(0x0CE6,false,64,0x05)||CanReadFeature(0x05C4,true,64,0x05)||CanReadFeature(0x0CE6,true,513,0x05)||CanReadFeature(0x0CE6,true,64,0xF0))throw new Exception("Sony feature request policy fixture");
+        if(!CanReadFeature(0x0CE6,true,547,0x05)||!CanReadFeature(0x0CE6,true,547,0x09)||!CanReadFeature(0x0CE6,true,4096,0x05)||!CanReadFeature(0x0CE6,true,64,0x05)||!CanReadFeature(0x0DF2,true,64,0x09)||!CanReadFeature(0x0CE6,true,41,0x05)||CanReadFeature(0x0CE6,true,40,0x05)||CanReadFeature(0x0CE6,true,19,0x09)||CanReadFeature(0x0CE6,false,64,0x05)||CanReadFeature(0x05C4,true,64,0x05)||CanReadFeature(0x0CE6,true,4097,0x05)||CanReadFeature(0x0CE6,true,64,0xF0))throw new Exception("Sony feature request policy fixture");
         if(NormalizeLength(1,78,false,true,0x31)!=0||NormalizeLength(0x31,78,false,true,0x31)!=78||NormalizeLength(0x31,77,false,true,0x31)!=0||NormalizeLength(1,64,true,false,0x31)!=64)throw new Exception("Sony report framing fixture");
         byte[] u=new byte[64];u[0]=1;u[53]=0x16;
         if(Decode(0x0CE6,u)!=new Cell("main",65,true,10)||Decode(0x0DF2,u)?.Percent!=65)throw new Exception("DualSense USB fixture");
