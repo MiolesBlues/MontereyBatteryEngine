@@ -1,3 +1,34 @@
+# Monterey Battery Engine v0.1.8 — Smart Providers
+
+Windows-only experimental release. Build with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1`. The executable is `publish-r2r\BatteryEngine.exe`. Includes the v0.1.7 DateTimeOffset namespace fix.
+
+## Smart mode (opt-in)
+
+```powershell
+.\publish-r2r\BatteryEngine.exe --smart --connected-only --profile
+.\publish-r2r\BatteryEngine.exe --smart --connected-only --cache-seconds 15
+.\publish-r2r\BatteryEngine.exe --smart --connected-only --refresh --profile
+```
+
+- `--smart` enables balanced (adaptive passive) scanning plus history. First encounter, address-set changes, observed disconnection and expired discovery trigger a full active BLE scan (default 5 seconds). Bound Apple devices always request BLE; previously observed matching BLE sources also do. Discovery is periodic, not a proof of absence. A full scan under five seconds never records negative BLE discovery. Temporary errors and unknown connection state do not suppress scanning. A GATT read failure with no alternative reading starts BLE in the same run. PnP readings can themselves be cached by Windows.
+- A GATT Battery Service absence is remembered for ten minutes only after a successful *uncached* query returns zero services; read errors do not suppress retries. Successful readings and retry outcomes are recorded as metadata, not percentages. History is local in `%LOCALAPPDATA%\MontereyBatteryEngine\provider-history-v1.json`. `--refresh` bypasses snapshot cache, negative GATT history, and forces discovery in smart mode. Explicit `--no-ble` and `--no-gatt` still win.
+- An exclusive file handle (`scan.lock`, per Windows user) serializes engine scans in v0.1.8, including ordinary mode and cache reads. Waits up to 30 seconds; exit 3 if busy. Older executables do not participate. No resident process. Existing Apple binding is reused; model-based identity remains unverified.
+- `--profile` includes `performance.providerPolicy` (`gattSkipped`, `bleSkipped`, `fullDiscovery`, `bleReason`), and actual scan mode. JSON schema remains 2. A snapshot with any connected device missing a reading is not newly cached. `--refresh` is an explicit event hook, not an event listener. No per-device battery-value TTL or automatic watcher is installed.
+
+## Benchmark
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -SmartComparison -Runs 10
+```
+
+20 interleaved runs (same R2R binary, balanced vs smart). Each benchmark has an isolated history file, starts cold, then warms; check `FullDiscovery`, `BleSkipped`, `GattSkipped`, readings, and CPU. Run once with AirPods connected, then once with AirPods disconnected and iPhone connected (do not change connections during a benchmark). No snapshot cache in profiling. Compare cold separately from warm. History can reduce work, not guarantee faster packets.
+
+## External refresh hook
+
+`Refresh-Batteries.ps1` produces an atomic UTF-8 snapshot at `%LOCALAPPDATA%\MontereyBatteryEngine\batteries.json` (or `-OutputPath`). Use `-DeviceChanged` to bypass cache and force discovery when a future host detects a device event. Does not itself subscribe to events. No changes to Monterey/Rainmeter are made.
+
+## Previous version documentation (historical)
+
 # Monterey Battery Engine 0.1.3 (prototype)
 
 Windows 10/11, .NET SDK 8+; one-shot JSON CLI, no administrator, no service, no registry changes. Build locally in PowerShell: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1` (execution policy only for this process). Then ` .\publish\BatteryEngine.exe --scan-seconds 5`. For an AirPods Max 2 (replace the example address with your own): ` .\publish\BatteryEngine.exe --scan-seconds 5 --apple-model 202D --apple-device 020000000001`. Use that binding only near your own headphones. An Apple model match is explicitly unverified, suppressed if several advertiser addresses are seen; rotating addresses can cause suppression. Exact address matching is not cryptographic authentication. Only paired Windows Bluetooth endpoints are included; disconnected ones have null readings. GATT is attempted only for endpoints Windows says are already connected, but Windows may still initiate GATT traffic. Use `--no-gatt` to disable. BLE uses active scanning, as in the verified prototype (no pairing); use `--no-ble` to disable. Run `--self-test` for packet fixtures. No cache yet; each invocation creates a new snapshot. PnP values can be cached by Windows; `observedAt` means scan time not measurement time. Step 0 means unknown resolution; Apple step 10 is approximate, not verified on every model. GATT timeout is best effort; Windows inventory operations have no explicit deadline. Controller entries may duplicate Bluetooth entries; no cross-transport identity merge yet. Do not count components as separate devices. `reading` is preferred, `alternatives` keeps other sources, `null` means no data; never treat it as 0%. Charging null means unknown. Apple over-ear charging deliberately unknown. Fast Pair parsing accepts only version-zero advertisements with filter and salt and matching paired address; no account-key verification, no pairing, no decryption. Many Fast Pair devices rotate addresses and will not be matched. Proprietary USB/HID, Logitech HID++, DualSense HID, Apple AAP, UPS and phone link not implemented. AirPods Max 2 20% fixture derived from a capture, with unused bytes zeroed; other providers and build not run in this Linux environment. 

@@ -4,19 +4,21 @@ using Monterey.Batteries;
 
 internal record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
 internal record AppleBinding(string Model,string Address);
-internal record CacheKey(string Version,int Seconds,bool Adaptive,string? Model,string? AppleDevice,bool NoBle,bool NoGatt,bool Passive,bool ConnectedOnly);
-internal record PerformanceReport(double WallMs,double CpuMs,double PeakWorkingSetMiB,double WorkingSetMiB,double PrivateMiB,string ScanMode,int ScanSeconds,long Packets,long DecodedPackets,int UniqueAds,int GattRequested,int GattIncomplete,Dictionary<string,double> PhasesMs);
+internal record CacheKey(string Version,int Seconds,bool Adaptive,string? Model,string? AppleDevice,bool NoBle,bool NoGatt,bool Passive,bool ConnectedOnly,bool Smart);
+internal record ProviderPolicyReport(int GattSkipped,bool BleSkipped,bool FullDiscovery,string BleReason);
+internal record PerformanceReport(double WallMs,double CpuMs,double PeakWorkingSetMiB,double WorkingSetMiB,double PrivateMiB,string ScanMode,int ScanSeconds,long Packets,long DecodedPackets,int UniqueAds,int GattRequested,int GattIncomplete,Dictionary<string,double> PhasesMs,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ProviderPolicyReport? ProviderPolicy=null);
 internal record EngineSnapshot(int SchemaVersion,DateTimeOffset ObservedAt,List<Device> Devices,string[] Diagnostics,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PerformanceReport? Performance=null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy=JsonKnownNamingPolicy.CamelCase,WriteIndented=true)]
 [JsonSerializable(typeof(EngineSnapshot))]
 [JsonSerializable(typeof(AppleBinding))]
 [JsonSerializable(typeof(CacheKey))]
+[JsonSerializable(typeof(ProviderState))]
 internal partial class EngineJson : JsonSerializerContext
 {
     public static void SelfTest(){
         var reading=new Reading("apple-ble",new[]{new Cell("main",10,null,10)},"user-model-binding-unverified","202D");
-        var snapshot=new EngineSnapshot(2,DateTimeOffset.UnixEpoch,new(){new("test","AirPods Max","bluetooth",true,"estimated-identity",reading,Array.Empty<Reading>())},Array.Empty<string>());
+        var snapshot=new EngineSnapshot(2,global::System.DateTimeOffset.UnixEpoch,new(){new("test","AirPods Max","bluetooth",true,"estimated-identity",reading,Array.Empty<Reading>())},Array.Empty<string>());
         var raw=JsonSerializer.Serialize(snapshot,Default.EngineSnapshot);
         using var doc=JsonDocument.Parse(raw);
         var root=doc.RootElement;

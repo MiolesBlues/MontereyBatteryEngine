@@ -14,6 +14,8 @@ static class Program
 {
     record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
+    record GattResult(Reading? Reading,bool Absent=false);
+    record PhysicalGroup(string Key,string[] Addresses,bool? Connected);
     record ScanPlan(string[] Targets,string[] KnownAddresses,string? BoundAddress,string? BoundModel);
     static bool ScanSatisfied(ScanPlan plan,Advertisement[] ads){
         var known=plan.KnownAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -61,13 +63,19 @@ static class Program
             return list;
         }catch(Exception e){errors.Enqueue($"inventory {(le?"LE":"classic")}: {e.Message}");return new();}
     }
-    static async Task<Reading?> Gatt(Endpoint ep)
+    static async Task<GattResult> Gatt(Endpoint ep,bool verifyAbsence)
     {
         try{
             using var dev=await BluetoothLEDevice.FromIdAsync(ep.Id);
-            if(dev==null || dev.ConnectionStatus!=BluetoothConnectionStatus.Connected)return null;
+            if(dev==null || dev.ConnectionStatus!=BluetoothConnectionStatus.Connected)return new(null);
             var services=await dev.GetGattServicesForUuidAsync(GattServiceUuids.Battery,BluetoothCacheMode.Cached);
-            if(services.Status!=GattCommunicationStatus.Success)return null;
+            if(services.Status!=GattCommunicationStatus.Success)return new(null);
+            // Only a successful uncached discovery with no BAS is negative evidence.
+            if(services.Services.Count==0 && verifyAbsence){
+                services=await dev.GetGattServicesForUuidAsync(GattServiceUuids.Battery,BluetoothCacheMode.Uncached);
+                if(services.Status!=GattCommunicationStatus.Success)return new(null);
+                if(services.Services.Count==0)return new(null,true);
+            }
             var cells=new List<Cell>();int count=0;
             try{
                 foreach(var svc in services.Services){
@@ -81,8 +89,8 @@ static class Program
                 }
             }finally{foreach(var svc in services.Services)svc.Dispose();}
             if(cells.Count==1)cells[0]=cells[0] with {Part="main"};
-            return cells.Count>0?new("gatt-bas",cells.ToArray(),"paired-address"):null;
-        }catch(Exception e){errors.Enqueue($"GATT {ep.Name}: {e.Message}");return null;}
+            return new(cells.Count>0?new Reading("gatt-bas",cells.ToArray(),"paired-address"):null);
+        }catch(Exception e){errors.Enqueue($"GATT {ep.Name}: {e.Message}");return new(null);}
     }
     static async Task<Advertisement[]> Scan(int seconds,bool passive,Perf? perf,Task<ScanPlan>? planTask)
     {
@@ -109,6 +117,7 @@ static class Program
                     await Task.Delay(left<TimeSpan.FromMilliseconds(200)?left:TimeSpan.FromMilliseconds(200));
                 }
             }
+            if(watcher.Status!=BluetoothLEAdvertisementWatcherStatus.Started)errors.Enqueue($"BLE scan ended in state {watcher.Status}");
         }
         catch(Exception e){errors.Enqueue($"BLE scan: {e.Message}");}
         finally{watcher.Stop();watcher.Received-=Receive;watcher.Stopped-=Stopped;}
@@ -170,6 +179,7 @@ static class Program
         readonly ConcurrentDictionary<string,double> phases=new();
         public long Packets,Decoded;
         public int GattRequested,GattIncomplete;
+        public ProviderPolicyReport? Policy;
         public void Mark(string name,double ms)=>phases[name]=Math.Round(ms,2);
         public PerformanceReport Report(string scanMode,int scanSeconds,int uniqueAds)
         {
@@ -181,14 +191,15 @@ static class Program
                 Math.Round(p.PeakWorkingSet64/1048576.0,2),Math.Round(p.WorkingSet64/1048576.0,2),
                 Math.Round(p.PrivateMemorySize64/1048576.0,2),scanMode,scanSeconds,
                 Interlocked.Read(ref Packets),Interlocked.Read(ref Decoded),uniqueAds,
-                GattRequested,GattIncomplete,phases.ToDictionary(kv=>kv.Key,kv=>kv.Value));
+                GattRequested,GattIncomplete,phases.ToDictionary(kv=>kv.Key,kv=>kv.Value),Policy);
         }
     }
     static async Task<int> Main(string[] args)
     {
+        if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache and JSON fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON and provider policy fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -209,41 +220,87 @@ static class Program
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.1.7",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only")),EngineJson.Default.CacheKey):"";
-        if(cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
+        bool smart=args.Contains("--smart"), refresh=args.Contains("--refresh");
+        if(args.Contains("--history-file") && (!smart||string.IsNullOrWhiteSpace(Opt("--history-file")))){Console.Error.WriteLine("--history-file requires --smart and a path");return 2;}
+        var historyPath=Opt("--history-file")??ProviderHistory.DefaultPath;
+        if(args.Contains("--history-file") && cacheSeconds>0){Console.Error.WriteLine("Custom history paths cannot be combined with snapshot cache");return 2;}
+        FileStream? scanLock;
+        try{scanLock=await EngineLock.Acquire(Path.Combine(Path.GetDirectoryName(ProviderHistory.DefaultPath)!,"scan.lock"),TimeSpan.FromSeconds(30));}
+        catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
+        if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
+        using var lease=scanLock;
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.1.8",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart),EngineJson.Default.CacheKey):"";
+        if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
+        var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
+        var now=DateTimeOffset.UtcNow;
         var scanPlan=adaptive?new TaskCompletionSource<ScanPlan>(TaskCreationOptions.RunContinuationsAsynchronously):null;
         var devices=new List<Device>();var local=Native.Laptop();if(local!=null)devices.Add(new("system:battery","Computer","computer",true,"reported",local,Array.Empty<Reading>()));
-        var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Timed("ble",()=>Scan(seconds,args.Contains("--passive-ble"),perf,scanPlan?.Task),perf);
+        var scan=(smart||args.Contains("--no-ble"))?Task.FromResult(Array.Empty<Advertisement>()):Timed("ble",()=>Scan(seconds,args.Contains("--passive-ble"),perf,scanPlan?.Task),perf);
         var inventory=await Task.WhenAll(Timed("inventoryClassic",()=>Endpoints(false),perf),Timed("inventoryLE",()=>Endpoints(true),perf));
         var phase=Stopwatch.StartNew();
         var pnp=Native.BluetoothProperties(out var nativeContainers);
         perf?.Mark("pnp",phase.Elapsed.TotalMilliseconds);
         var groups=inventory.SelectMany(x=>x).GroupBy(x=>x.Address).ToArray();
+        var containerByAddress=groups.ToDictionary(g=>g.Key,g=>Identity.Resolve(g.Key,nativeContainers.TryGetValue(g.Key,out var ids)?ids.AsEnumerable():Array.Empty<Guid>(),g.Where(e=>e.ContainerId.HasValue).Select(e=>e.ContainerId!.Value),errors.Enqueue));
+        var physical=groups.GroupBy(g=>Identity.Key(g.Key,containerByAddress[g.Key])).Select(p=>{
+            var endpoints=p.SelectMany(g=>g).ToArray();
+            return new PhysicalGroup(p.Key,p.Select(g=>g.Key).OrderBy(a=>a,StringComparer.Ordinal).ToArray(),endpoints.Any(e=>e.Connected==true)?true:endpoints.All(e=>e.Connected==false)?false:null);
+        }).ToArray();
+        var physicalByAddress=physical.SelectMany(p=>p.Addresses.Select(a=>(Address:a,Group:p))).ToDictionary(x=>x.Address,x=>x.Group);
+        string GattKey(Endpoint ep)=>physicalByAddress[ep.Address].Key+"|"+ep.Id;
+        var candidates=groups.Select(g=>g.FirstOrDefault(e=>e.LE&&e.Connected==true)).Where(e=>e!=null).Select(e=>e!).ToArray();
+        if(history!=null){
+            foreach(var p in physical.Where(p=>p.Connected==false))history.ForgetBle(p.Key);
+            foreach(var ep in inventory.SelectMany(x=>x).Where(e=>e.LE&&e.Connected==false))history.ForgetGatt(GattKey(ep));
+        }
+        bool IsBound(PhysicalGroup p)=>appleDevice!=null&&p.Addresses.Contains(appleDevice);
+        string AddressSet(PhysicalGroup p)=>string.Join(",",p.Addresses);
+        var eligible=physical.Where(p=>p.Connected!=false).ToArray();
+        bool needFull=smart&&(refresh||!errors.IsEmpty||eligible.Any(p=>history!.NeedsBleDiscovery(p.Key,AddressSet(p),now)));
+        bool scanStarted=smart&&!args.Contains("--no-ble")&&(needFull||eligible.Any(p=>history!.NeedsBle(p.Key,AddressSet(p),now,true,IsBound(p),p.Connected==null)));
+        bool fullScanStarted=scanStarted&&needFull;
+        if(scanStarted)scan=Timed("ble",()=>Scan(seconds,!needFull&&args.Contains("--passive-ble"),perf,needFull?null:scanPlan?.Task),perf);
+        var requested=candidates.Where(e=>!args.Contains("--no-gatt") && (refresh||history==null||!history.SkipGatt(GattKey(e),now))).ToDictionary(e=>e.Address);
         phase.Restart();
-        var pending=groups.ToDictionary(g=>g.Key,g=>{
-            var ep=g.FirstOrDefault(e=>e.LE&&e.Connected==true);
-            return ep==null||args.Contains("--no-gatt")?Task.FromResult<Reading?>(null):Gatt(ep);
-        });
+        var pending=groups.ToDictionary(g=>g.Key,g=>requested.TryGetValue(g.Key,out var ep)?Gatt(ep,smart):Task.FromResult(new GattResult(null)));
         try{await Task.WhenAll(pending.Values).WaitAsync(TimeSpan.FromSeconds(8));}catch(TimeoutException){errors.Enqueue("GATT deadline reached; incomplete reads ignored");}
         perf?.Mark("gattWait",phase.Elapsed.TotalMilliseconds);
-        if(perf!=null){perf.GattRequested=groups.Count(g=>g.Any(e=>e.LE&&e.Connected==true)&&!args.Contains("--no-gatt"));perf.GattIncomplete=pending.Values.Count(t=>!t.IsCompleted);}
+        if(perf!=null){perf.GattRequested=requested.Count;perf.GattIncomplete=pending.Values.Count(t=>!t.IsCompleted);}
+        Reading? LiveGatt(string address)=>pending[address].IsCompletedSuccessfully?pending[address].Result.Reading:null;
+        if(history!=null)foreach(var ep in requested.Values)if(pending[ep.Address].IsCompletedSuccessfully)history.ObserveGatt(GattKey(ep),pending[ep.Address].Result.Absent,pending[ep.Address].Result.Reading!=null,DateTimeOffset.UtcNow);
+        bool HasLive(PhysicalGroup p)=>p.Addresses.Any(a=>groups.First(g=>g.Key==a).Any(e=>e.Connected!=false)&&(LiveGatt(a)!=null||pnp.ContainsKey(a)));
+        if(smart&&!scanStarted&&!errors.IsEmpty)needFull=true;
+        bool skipBle=args.Contains("--no-ble")||(smart&&!scanStarted&&!needFull&&eligible.All(p=>!history!.NeedsBle(p.Key,AddressSet(p),now,HasLive(p),IsBound(p),p.Connected==null)));
+        // A connected bound Apple device always needs BLE; other unresolved devices also trigger a same-run fallback.
         if(scanPlan!=null){
-            var targets=groups.Where(g=>g.Any(e=>e.Connected!=false) &&
-                ((!pnp.ContainsKey(g.Key) && !(pending[g.Key].IsCompletedSuccessfully && pending[g.Key].Result!=null)) ||
-                (g.Key==appleDevice && g.Any(e=>e.Connected==true))))
-                .Select(g=>g.Key).ToArray();
+            var targets=smart?eligible.Where(p=>history!.NeedsBle(p.Key,AddressSet(p),now,HasLive(p),IsBound(p),p.Connected==null)).SelectMany(p=>IsBound(p)?new[]{appleDevice!}:p.Addresses.Where(a=>groups.First(g=>g.Key==a).Any(e=>e.Connected!=false))).ToArray():
+                groups.Where(g=>g.Any(e=>e.Connected!=false) && ((!pnp.ContainsKey(g.Key)&&LiveGatt(g.Key)==null)||(g.Key==appleDevice&&g.Any(e=>e.Connected==true)))).Select(g=>g.Key).ToArray();
             scanPlan.TrySetResult(new(targets,groups.Select(g=>g.Key).ToArray(),appleDevice,model));
         }
+        if(smart&&!skipBle&&!scanStarted){
+            fullScanStarted=needFull;
+            scan=Timed("ble",()=>Scan(seconds,!needFull&&args.Contains("--passive-ble"),perf,needFull?null:scanPlan?.Task),perf);
+        }
+        if(smart&&perf!=null)perf.Policy=new(args.Contains("--no-gatt")?0:candidates.Length-requested.Count,skipBle,fullScanStarted,args.Contains("--no-ble")?"disabled":skipBle?"live-readings-and-recent-discovery":fullScanStarted?"periodic-or-new-device-discovery":"known-ble-or-live-fallback");
         var ads=await scan;
+        if(history!=null&&!skipBle){
+            // Negative BLE history is valid only for a complete, error-free discovery window.
+            bool full=fullScanStarted&&seconds>=5&&errors.IsEmpty;
+            foreach(var p in eligible){
+                bool seen=ads.Any(a=>p.Addresses.Contains(a.Address));
+                history.ObserveBle(p.Key,AddressSet(p),seen,full,DateTimeOffset.UtcNow);
+            }
+        }
+        if(history!=null)history.Save(errors.Enqueue);
         phase.Restart();
         var bluetooth=new List<Device>();
         foreach(var g in groups){
-            var cid=Identity.Resolve(g.Key,nativeContainers.TryGetValue(g.Key,out var ids)?ids.AsEnumerable():Array.Empty<Guid>(),g.Where(e=>e.ContainerId.HasValue).Select(e=>e.ContainerId!.Value),errors.Enqueue);
+            var cid=containerByAddress[g.Key];
             bool? connected=g.Any(e=>e.Connected==true)?true:g.All(e=>e.Connected==false)?false:null;
             var reads=new List<Reading>();
             if(connected!=false){
-                if(pending[g.Key].IsCompletedSuccessfully && pending[g.Key].Result is Reading gr)reads.Add(gr);
+                if(LiveGatt(g.Key) is Reading gr)reads.Add(gr);
                 if(pnp.TryGetValue(g.Key,out var pr))reads.Add(pr);
                 reads.AddRange(ads.Where(a=>a.Address==g.Key).Select(a=>a.Reading with {Identity="paired-address"}));
                 if(connected==true && g.Key==appleDevice && !reads.Any(r=>r.Source=="apple-ble")){
@@ -268,12 +325,12 @@ static class Program
             var diagnostics=errors.ToArray();
             var output=JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,diagnostics),EngineJson.Default.EngineSnapshot);
             if(cacheSeconds>0){
-                if(diagnostics.Length==0)SnapshotCache.TryWrite(cacheKey,output);
+                if(diagnostics.Length==0 && devices.All(d=>d.Connected!=true||d.Reading!=null))SnapshotCache.TryWrite(cacheKey,output);
                 output=SnapshotCache.Mark(output,false,0);
             }
             Console.WriteLine(output);
         }
-        else Console.WriteLine(JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,errors.ToArray(),perf.Report(args.Contains("--no-ble")?"off":(args.Contains("--passive-ble")?"passive":"active")+(adaptive?"-adaptive":""),seconds,ads.Length)),EngineJson.Default.EngineSnapshot));
+        else Console.WriteLine(JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,errors.ToArray(),perf.Report(skipBle?"off":(!fullScanStarted&&args.Contains("--passive-ble")?"passive":"active")+(adaptive&&!fullScanStarted?"-adaptive":""),skipBle?0:seconds,ads.Length)),EngineJson.Default.EngineSnapshot));
         return 0;
     }
 }

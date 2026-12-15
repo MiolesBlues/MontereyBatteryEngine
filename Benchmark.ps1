@@ -2,11 +2,13 @@ param(
     [ValidateRange(1,20)][int]$Runs = 3,
     [ValidateRange(15,300)][int]$TimeoutSeconds = 60,
     [switch]$BuildComparison,
+    [switch]$SmartComparison,
     [string]$BaselineFolder
 )
 $ErrorActionPreference = 'Stop'
+if ($SmartComparison -and ($BuildComparison -or $BaselineFolder)) { throw 'SmartComparison must be used alone.' }
 $exe = Join-Path $PSScriptRoot 'publish\BatteryEngine.exe'
-if (-not $BaselineFolder -and -not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
+if (-not $SmartComparison -and -not $BaselineFolder -and -not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
 $modes = @(
     @{Name='active-5'; Args='--scan-seconds 5'},
     @{Name='active-3'; Args='--scan-seconds 3'},
@@ -42,6 +44,15 @@ if ($BuildComparison) {
 }
 $folder = Join-Path $PSScriptRoot ('benchmark-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $folder | Out-Null
+if ($SmartComparison) {
+    $r2r = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
+    if (-not (Test-Path -LiteralPath $r2r)) { throw 'Run BuildReadyToRun.ps1 first.' }
+    $history = Join-Path $folder 'provider-history.json'
+    $modes = @(
+        @{Name='balanced'; Args='--balanced --scan-seconds 5'; Exe=$r2r},
+        @{Name='smart'; Args=('--smart --scan-seconds 5 --history-file "' + $history + '"'); Exe=$r2r}
+    )
+}
 $rows = @()
 for ($run=1; $run -le $Runs; $run++) {
     for ($i=0; $i -lt $modes.Count; $i++) {
@@ -101,6 +112,9 @@ for ($run=1; $run -le $Runs; $run++) {
             BleMs=$doc.performance.phasesMs.ble; ClassicMs=$doc.performance.phasesMs.inventoryClassic
             LeMs=$doc.performance.phasesMs.inventoryLE; PnpMs=$doc.performance.phasesMs.pnp
             GattMs=$doc.performance.phasesMs.gattWait; GattIncomplete=$doc.performance.gattIncomplete
+            GattRequested=$doc.performance.gattRequested; ScanMode=$doc.performance.scanMode
+            GattSkipped=$doc.performance.providerPolicy.gattSkipped; BleSkipped=$doc.performance.providerPolicy.bleSkipped
+            FullDiscovery=$doc.performance.providerPolicy.fullDiscovery; BleReason=$doc.performance.providerPolicy.bleReason
             Packets=$doc.performance.packets; Decoded=$doc.performance.decodedPackets
             ReadingCount=$readings.Count; Readings=($readings -join ' | ')
             Diagnostics=($doc.diagnostics -join ' | ')
