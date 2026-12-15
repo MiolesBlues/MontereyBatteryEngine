@@ -150,6 +150,7 @@ static class Program
     static Reading[] OrderReads(IEnumerable<Reading> reads) => reads
         .Distinct(ReadingComparer.Instance)
         .OrderBy(r=>r.Identity.Contains("unverified"))
+        .ThenByDescending(r=>r.Source=="apple-aap")
         .ThenByDescending(r=>r.Cells.Any(c=>c.Part is "left" or "right" or "case"))
         .ThenBy(r=>r.Source switch{"samsung-rfcomm" or "sony-mdr"=>-1,"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3})
         .ToArray();
@@ -195,6 +196,9 @@ static class Program
         if(merged.Length!=1||merged[0].Addresses?.Length!=2||merged[0].Reading?.Source!="gatt-bas"||merged[0].Reading?.Cells[0].Percent!=58||merged[0].Alternatives.Length!=2)throw new Exception("Merge fixture: phone");
         var duplicate=p60 with {Cells=new[]{new Cell("main",60,null,0)}};
         if(OrderReads(new[]{p60,duplicate,p58}).Length!=2 || OrderReads(new[]{p60,p60 with {Cells=new[]{new Cell("main",60,true,0)}}}).Length!=2)throw new Exception("Reading equality fixture failed");
+        var aap=new Reading("apple-aap",new[]{new Cell("main",57,false,1)},"device-container");
+        var ble=new Reading("apple-ble",new[]{new Cell("left",50,null,10),new Cell("right",50,null,10)},"paired-address");
+        if(OrderReads(new[]{ble,g58,aap})[0]!=aap)throw new Exception("AAP priority fixture failed");
         var disconnected=MergeBluetooth(new[]{A("020000000002",false,p60),A("020000000003",false,g58)});
         if(disconnected[0].Reading!=null||disconnected[0].Connected!=false)throw new Exception("Merge fixture: disconnected");
     }
@@ -227,13 +231,14 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
+        if(args.Contains("--aap-trace")) args=args.Concat(new[]{"--apple-aap"}).ToArray();
         if(args.Contains("--vendor-headsets")) args=args.Concat(new[]{"--samsung-buds","--sony-headsets"}).ToArray();
         if(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")) args=args.Concat(new[]{"--gamepads"}).ToArray();
         if(args.Contains("--hybrid")) args=args.Concat(new[]{"--smart"}).ToArray();
         if(args.Contains("--smart")) args=args.Concat(new[]{"--balanced"}).ToArray();
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();VendorHeadsets.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset, gamepad and vendor RFCOMM fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--vendor-headsets] [--samsung-buds] [--sony-headsets] [--vendor-trace] [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();ProviderHistory.SelfTest();Logitech.SelfTest();DeviceClassification.SelfTest();UsbHeadsets.SelfTest();GamepadBattery.SelfTest();ControllerMergeSelfTest();VendorHeadsets.SelfTest();AppleAap.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache, JSON, provider policy, Logitech, device class, USB headset, gamepad, vendor RFCOMM and Apple AAP fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--apple-aap] [--aap-trace] [--vendor-headsets] [--samsung-buds] [--sony-headsets] [--vendor-trace] [--logitech] [--usb-headsets] [--gamepads] [--sony-enhanced] [--sony-trace] [--xinput] [--hybrid] [--smart] [--history-file PATH] [--refresh] [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
         bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
@@ -253,7 +258,7 @@ static class Program
         bool profile=args.Contains("--profile");
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
-        if(cacheSeconds>0&&(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")||args.Contains("--vendor-trace"))){Console.Error.WriteLine("Diagnostic/activation modes require live scans; omit --cache-seconds");return 2;}
+        if(cacheSeconds>0&&(args.Contains("--sony-enhanced")||args.Contains("--sony-trace")||args.Contains("--vendor-trace")||args.Contains("--aap-trace"))){Console.Error.WriteLine("Diagnostic/activation modes require live scans; omit --cache-seconds");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
         bool smart=args.Contains("--smart"), hybrid=args.Contains("--hybrid"), refresh=args.Contains("--refresh");
         if(args.Contains("--history-file") && (!smart||string.IsNullOrWhiteSpace(Opt("--history-file")))){Console.Error.WriteLine("--history-file requires --smart and a path");return 2;}
@@ -264,7 +269,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.4.1",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.5",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets"),args.Contains("--apple-aap")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
@@ -379,6 +384,35 @@ static class Program
             }
             if(targets.Length>4)errors.Enqueue("Vendor headset session limit reached");
             perf?.Mark("vendorHeadsets",vendorTimer.Elapsed.TotalMilliseconds);
+        }
+        if(args.Contains("--apple-aap")){
+            var aapTimer=Stopwatch.StartNew();
+            // Merge first, so an AAP interface must map to exactly one physical connected Apple device.
+            bluetooth=MergeBluetooth(bluetooth).ToList();
+            try{
+                var paths=AppleAap.PresentInterfaces();
+                if(paths.Length==0)errors.Enqueue("Apple AAP: no present MagicAAP interface; BLE fallback (driver absent, unloaded or no matching connected profile)");
+                else{
+                    var targets=bluetooth.Where(d=>AppleAap.IsCandidate(d,appleDevice)).ToArray();
+                    var candidatesAap=paths.Select(path=>(Path:path,Container:Native.ContainerForInterface(path))).ToArray();
+                    int attempted=0;
+                    foreach(var target in targets){
+                        var matches=candidatesAap.Where(x=>target.ContainerId.HasValue&&x.Container==target.ContainerId).ToArray();
+                        if(matches.Length!=1||targets.Count(d=>d.ContainerId==target.ContainerId)!=1){errors.Enqueue("Apple AAP: no unique interface/container match; BLE fallback");continue;}
+                        if(attempted++>=1){errors.Enqueue("Apple AAP: one session per invocation limit; BLE fallback");break;}
+                        // Never promote a model learned through unverified BLE to verified identity.
+                        var knownModel=(target.Reading==null?target.Alternatives:new[]{target.Reading!}.Concat(target.Alternatives))
+                            .FirstOrDefault(r=>r.Source=="apple-ble"&&!r.Identity.Contains("unverified"))?.Model;
+                        var r=await AppleAap.Query(matches[0].Path,knownModel,errors.Enqueue,args.Contains("--aap-trace"));
+                        if(r==null)continue;
+                        int index=bluetooth.FindIndex(d=>d.Id==target.Id);
+                        var readings=OrderReads((target.Reading==null?target.Alternatives:new[]{target.Reading!}.Concat(target.Alternatives)).Append(r));
+                        bluetooth[index]=target with {Reading=readings[0],Alternatives=readings.Skip(1).ToArray(),Status="reported",DeviceClass="headphones",DeviceClassSource="aap-container"};
+                    }
+                    if(targets.Length==0&&args.Contains("--aap-trace"))errors.Enqueue("Apple AAP: no connected Apple candidates");
+                }
+            }catch(Exception e){errors.Enqueue("Apple AAP enumeration: "+e.Message+"; BLE fallback");}
+            perf?.Mark("appleAap",aapTimer.Elapsed.TotalMilliseconds);
         }
         devices.AddRange(MergeBluetooth(bluetooth));
         perf?.Mark("merge",phase.Elapsed.TotalMilliseconds);

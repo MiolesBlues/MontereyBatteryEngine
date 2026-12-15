@@ -1,3 +1,23 @@
+# Monterey Battery Engine v0.2.5 — optional Apple AAP
+
+Based on v0.2.4.1 (CS0136 fixed). The patched v0.2.4 compiled and passed fixtures on Windows, including RFCOMM fixtures, but no Samsung/Sony headset hardware was present. AAP is **experimental** and disabled by default. Windows public user-mode Bluetooth sockets expose RFCOMM, not the BR/EDR L2CAP PSM 0x1001 used by AAP. This release adds a decoder and an optional transport for an already installed, working MagicAAP profile driver. It does NOT ship, install, sign or enable any driver; do not disable Secure Boot, driver integrity enforcement or other security features for this engine. Without a compatible driver there is no live AAP access. Existing BLE/GATT/PnP remain available; no exact value is fabricated.
+
+Build: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1`
+
+Probe/live diagnostic: `.\publish-r2r\BatteryEngine.exe --hybrid --connected-only --apple-aap --aap-trace --profile`
+
+The provider enumerates present MagicAAP interfaces via their interface GUID. Only a unique valid Windows ContainerId match to a connected Apple candidate permits I/O. It opens at most one interface per invocation, with exclusive access; it does not try arbitrary device paths or the first available AirPods. It performs handshake and notification subscription only, with no feature/ANC/rename commands. AAP messages may differ by model and firmware; the implementation expects one complete notification per read. Nominal cancellation is 5 seconds and wall wait 6 seconds per session; third-party kernel driver behavior can affect I/O and cleanup. Another AAP client can prevent access. No resident process. Existing BLE scan is intentionally retained when enabled, and its reading is preserved as an alternative if AAP succeeds. `step: 1` is protocol resolution, not independently verified battery accuracy. A disconnected component is omitted. No model is inferred from an unverified advertisement. `--aap-trace` implies `--apple-aap` and requires live reads; it reports packet lengths/opcodes, not raw payloads. `Refresh-Batteries.ps1 -AppleAap` opts in for later integration; cache keys separate the option. Schema stays 2. Sony gamepad activation remains opt-in.
+
+Validation: public AirPods Pro 2 battery packet fixture, synthetic single-cell and invalid/disconnected fixtures, and provider ordering test included in `--self-test`. No Windows compiler, installed driver or hardware is available in this environment; the transport and C# tests are not verified here. Max 2 AAP hardware behavior is unknown. AAP is not a replacement for BLE on a stock Windows installation.
+
+References:
+- https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket
+- https://github.com/librepods-org/librepods/blob/main/docs/AAP%20Definitions.md
+- https://github.com/StarNumber12046/airpods-head-track/blob/main/src/bluetooth.rs
+- https://magicpods.app/magicaap/
+
+---
+
 # Monterey Battery Engine v0.2.4.1 — vendor Bluetooth headsets
 
 Hotfix v0.2.4.1: resolves CS0136 by renaming the scan-seconds pattern variable in Program.cs. No protocol behavior changes. Windows compilation and fixtures remain to be verified.

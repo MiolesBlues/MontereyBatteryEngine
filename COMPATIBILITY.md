@@ -1,4 +1,4 @@
-# Monterey Battery Engine v0.2.4.1 — compatibility inventory
+# Monterey Battery Engine v0.2.5 — compatibility inventory
 
 Status: hardware-confirmed means observed on the user's Windows machine, not independently certified for every firmware. Experimental means a parser/provider or explicit candidate is present; it is not a hardware guarantee. Generic protocols have no finite model list. All listed vendor-specific candidates require matching identifiers/service, available data and access.
 
@@ -89,4 +89,8 @@ System Power (Windows computers with battery); Windows PnP (paired Bluetooth dev
 - Sony battery v1/v2: https://srivtx.github.io/channel-fifteen/chapters/09-the-other-brands/ and https://github.com/DaanHessen/sonyctl/blob/master/docs/protocol.md
 - Sony V2 field layout: https://git.obamium.net/Obamium/SonyHeadphonesClient/src/commit/015d826cc12c10b07ab8c7cbf5701186fc5fb975/src/ProtocolV2T1.h
 
-This inventory is tied to actual v0.2.4.1 source allowlists. Windows build/hardware checks for this release are pending.
+This inventory retains the v0.2.4.1 source allowlists. Windows build/hardware checks for v0.2.5 are pending.
+
+## Apple AAP (--apple-aap, experimental)
+
+Optional existing MagicAAP interface, uniquely matched by Windows ContainerId. The AAP battery notification decoder handles main/left/right/case, 1% resolution. No driver is supplied and no model has yet been confirmed on this provider. AirPods/Beats compatibility depends on firmware, existing driver, profile availability and packet layout. On stock Windows retain BLE; do not change security settings.
