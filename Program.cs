@@ -13,9 +13,7 @@ using Monterey.Batteries;
 static class Program
 {
     record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId);
-    record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
-    record AppleBinding(string Model,string Address);
     record ScanPlan(string[] Targets,string[] KnownAddresses,string? BoundAddress,string? BoundModel);
     static bool ScanSatisfied(ScanPlan plan,Advertisement[] ads){
         var known=plan.KnownAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -36,21 +34,20 @@ static class Program
     static bool ValidBinding(AppleBinding? b) => b!=null && b.Model!=null && Regex.IsMatch(b.Model,"^[0-9A-F]{4}$") && b.Address!=null && Address(b.Address)==b.Address;
     static AppleBinding? LoadBinding(){
         if(!File.Exists(BindingPath))return null;
-        try{var b=JsonSerializer.Deserialize<AppleBinding>(File.ReadAllText(BindingPath),json);if(!ValidBinding(b))throw new FormatException("Invalid model or address");return b;}
+        try{var b=JsonSerializer.Deserialize(File.ReadAllText(BindingPath),EngineJson.Default.AppleBinding);if(!ValidBinding(b))throw new FormatException("Invalid model or address");return b;}
         catch(Exception e){errors.Enqueue($"Apple binding ignored: {e.Message}");return null;}
     }
     static void SaveBinding(AppleBinding b){
         Directory.CreateDirectory(Path.GetDirectoryName(BindingPath)!);
         var temp=BindingPath+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{File.WriteAllText(temp,JsonSerializer.Serialize(b,json));File.Move(temp,BindingPath,true);}
+        try{File.WriteAllText(temp,JsonSerializer.Serialize(b,EngineJson.Default.AppleBinding));File.Move(temp,BindingPath,true);}
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
     static void BindingSelfTest(){
         var b=new AppleBinding("202D","020000000001");
-        if(!ValidBinding(b)||JsonSerializer.Deserialize<AppleBinding>(JsonSerializer.Serialize(b,json),json)!=b||ValidBinding(new AppleBinding("XYZ","020000000001"))||ValidBinding(new AppleBinding("202D","invalid")))throw new Exception("Binding fixture failed");
+        if(!ValidBinding(b)||JsonSerializer.Deserialize(JsonSerializer.Serialize(b,EngineJson.Default.AppleBinding),EngineJson.Default.AppleBinding)!=b||ValidBinding(new AppleBinding("XYZ","020000000001"))||ValidBinding(new AppleBinding("202D","invalid")))throw new Exception("Binding fixture failed");
     }
     static readonly ConcurrentQueue<string> errors=new();
-    static readonly JsonSerializerOptions json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true};
     static string? Address(string? x){if(x==null)return null;var a=x.Replace(":","").Replace("-","").ToUpperInvariant();return Regex.IsMatch(a,"^[0-9A-F]{12}$")?a:null;}
     static byte[] Bytes(IBuffer b){using var r=DataReader.FromBuffer(b);var a=new byte[r.UnconsumedBufferLength];r.ReadBytes(a);return a;}
     static async Task<List<Endpoint>> Endpoints(bool le)
@@ -128,8 +125,14 @@ static class Program
         }catch(Exception e){errors.Enqueue($"controller: {e.Message}");}}}catch(Exception e){errors.Enqueue($"controllers: {e.Message}");}
         return list.ToArray();
     }
+    sealed class ReadingComparer : IEqualityComparer<Reading>
+    {
+        public static readonly ReadingComparer Instance=new();
+        public bool Equals(Reading? x,Reading? y) => ReferenceEquals(x,y) || (x!=null && y!=null && x.Source==y.Source && x.Identity==y.Identity && x.Model==y.Model && x.Cells.SequenceEqual(y.Cells));
+        public int GetHashCode(Reading r){var hash=new HashCode();hash.Add(r.Source);hash.Add(r.Identity);hash.Add(r.Model);foreach(var cell in r.Cells)hash.Add(cell);return hash.ToHashCode();}
+    }
     static Reading[] OrderReads(IEnumerable<Reading> reads) => reads
-        .GroupBy(r=>JsonSerializer.Serialize(r),StringComparer.Ordinal).Select(g=>g.First())
+        .Distinct(ReadingComparer.Instance)
         .OrderBy(r=>r.Identity.Contains("unverified"))
         .ThenByDescending(r=>r.Cells.Any(c=>c.Part is "left" or "right" or "case"))
         .ThenBy(r=>r.Source switch{"gatt-bas"=>0,"fast-pair"=>1,"windows-pnp"=>2,_=>3})
@@ -150,6 +153,8 @@ static class Program
         Device A(string addr,bool connected,Reading? r,params Reading[] alternatives)=>new(Identity.Key(addr,cid),"Phone","bluetooth",connected,"reported",r,alternatives,new[]{addr},cid);
         var merged=MergeBluetooth(new[]{A("020000000002",true,p60),A("020000000003",true,g58,p58)});
         if(merged.Length!=1||merged[0].Addresses?.Length!=2||merged[0].Reading?.Source!="gatt-bas"||merged[0].Reading?.Cells[0].Percent!=58||merged[0].Alternatives.Length!=2)throw new Exception("Merge fixture: phone");
+        var duplicate=p60 with {Cells=new[]{new Cell("main",60,null,0)}};
+        if(OrderReads(new[]{p60,duplicate,p58}).Length!=2 || OrderReads(new[]{p60,p60 with {Cells=new[]{new Cell("main",60,true,0)}}}).Length!=2)throw new Exception("Reading equality fixture failed");
         var disconnected=MergeBluetooth(new[]{A("020000000002",false,p60),A("020000000003",false,g58)});
         if(disconnected[0].Reading!=null||disconnected[0].Connected!=false)throw new Exception("Merge fixture: disconnected");
     }
@@ -166,23 +171,23 @@ static class Program
         public long Packets,Decoded;
         public int GattRequested,GattIncomplete;
         public void Mark(string name,double ms)=>phases[name]=Math.Round(ms,2);
-        public object Report(string scanMode,int scanSeconds,int uniqueAds)
+        public PerformanceReport Report(string scanMode,int scanSeconds,int uniqueAds)
         {
             using var p=Process.GetCurrentProcess();p.Refresh();
             double wallMs=wall.Elapsed.TotalMilliseconds;
             double cpuMs=p.TotalProcessorTime.TotalMilliseconds;
-            return new{wallMs=Math.Round(wallMs,2),cpuMs=Math.Round(cpuMs,2),
-                // Total CPU includes process startup; wall starts at the engine body. Do not divide these for precise CPU usage.
-                peakWorkingSetMiB=Math.Round(p.PeakWorkingSet64/1048576.0,2),workingSetMiB=Math.Round(p.WorkingSet64/1048576.0,2),
-                privateMiB=Math.Round(p.PrivateMemorySize64/1048576.0,2),scanMode,scanSeconds,
-                packets=Interlocked.Read(ref Packets),decodedPackets=Interlocked.Read(ref Decoded),uniqueAds,
-                gattRequested=GattRequested,gattIncomplete=GattIncomplete,phasesMs=phases};
+            // Total CPU includes process startup; wall starts at the engine body.
+            return new PerformanceReport(Math.Round(wallMs,2),Math.Round(cpuMs,2),
+                Math.Round(p.PeakWorkingSet64/1048576.0,2),Math.Round(p.WorkingSet64/1048576.0,2),
+                Math.Round(p.PrivateMemorySize64/1048576.0,2),scanMode,scanSeconds,
+                Interlocked.Read(ref Packets),Interlocked.Read(ref Decoded),uniqueAds,
+                GattRequested,GattIncomplete,phases.ToDictionary(kv=>kv.Key,kv=>kv.Value));
         }
     }
     static async Task<int> Main(string[] args)
     {
         if(args.Contains("--balanced")) args=args.Concat(new[]{"--adaptive","--passive-ble"}).ToArray();
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive and cache fixtures passed");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();AdaptiveSelfTest();SnapshotCache.SelfTest();EngineJson.SelfTest();Console.WriteLine("Parser, identity, binding, adaptive, cache and JSON fixtures passed");return 0;}
         if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--balanced] [--scan-seconds 5] [--no-ble] [--no-gatt] [--passive-ble] [--profile] [--adaptive] [--cache-seconds 0..300] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
@@ -204,7 +209,7 @@ static class Program
         int cacheSeconds=0;
         if(args.Contains("--cache-seconds") && (!int.TryParse(Opt("--cache-seconds"),out cacheSeconds)||cacheSeconds<0||cacheSeconds>300)){Console.Error.WriteLine("--cache-seconds must be 0..300");return 2;}
         if(profile && cacheSeconds>0){Console.Error.WriteLine("Cache is disabled during profiling; benchmark the live engine separately");return 2;}
-        var cacheKey=JsonSerializer.Serialize(new{version="0.1.6",seconds,adaptive,model,appleDevice,noBle=args.Contains("--no-ble"),noGatt=args.Contains("--no-gatt"),passive=args.Contains("--passive-ble"),connectedOnly=args.Contains("--connected-only")},json);
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.1.7",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only")),EngineJson.Default.CacheKey):"";
         if(cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var scanPlan=adaptive?new TaskCompletionSource<ScanPlan>(TaskCreationOptions.RunContinuationsAsynchronously):null;
@@ -261,14 +266,14 @@ static class Program
         var observedAt=DateTimeOffset.UtcNow;
         if(perf==null){
             var diagnostics=errors.ToArray();
-            var output=JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics},json);
+            var output=JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,diagnostics),EngineJson.Default.EngineSnapshot);
             if(cacheSeconds>0){
                 if(diagnostics.Length==0)SnapshotCache.TryWrite(cacheKey,output);
                 output=SnapshotCache.Mark(output,false,0);
             }
             Console.WriteLine(output);
         }
-        else Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt,devices,diagnostics=errors.ToArray(),performance=perf.Report(args.Contains("--no-ble")?"off":(args.Contains("--passive-ble")?"passive":"active")+(adaptive?"-adaptive":""),seconds,ads.Length)},json));
+        else Console.WriteLine(JsonSerializer.Serialize(new EngineSnapshot(2,observedAt,devices,errors.ToArray(),perf.Report(args.Contains("--no-ble")?"off":(args.Contains("--passive-ble")?"passive":"active")+(adaptive?"-adaptive":""),seconds,ads.Length)),EngineJson.Default.EngineSnapshot));
         return 0;
     }
 }

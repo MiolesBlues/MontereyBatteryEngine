@@ -1,11 +1,12 @@
 param(
     [ValidateRange(1,20)][int]$Runs = 3,
     [ValidateRange(15,300)][int]$TimeoutSeconds = 60,
-    [switch]$BuildComparison
+    [switch]$BuildComparison,
+    [string]$BaselineFolder
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot 'publish\BatteryEngine.exe'
-if (-not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
+if (-not $BaselineFolder -and -not (Test-Path -LiteralPath $exe)) { throw 'Run Build.ps1 first.' }
 $modes = @(
     @{Name='active-5'; Args='--scan-seconds 5'},
     @{Name='active-3'; Args='--scan-seconds 3'},
@@ -17,6 +18,18 @@ $modes = @(
     @{Name='passive-1'; Args='--scan-seconds 1 --passive-ble'},
     @{Name='passive-adaptive'; Args='--scan-seconds 5 --adaptive --passive-ble'}
 )
+if ($BaselineFolder) {
+    if ($BuildComparison) { throw 'Choose BaselineFolder or BuildComparison, not both.' }
+    $previous = Join-Path (Resolve-Path -LiteralPath $BaselineFolder).Path 'publish-r2r\BatteryEngine.exe'
+    $current = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
+    if (-not (Test-Path -LiteralPath $previous) -or -not (Test-Path -LiteralPath $current)) { throw 'Build ReadyToRun for both versions first.' }
+    $modes = @(
+        @{Name='baseline-balanced'; Args='--balanced --scan-seconds 5'; Exe=$previous},
+        @{Name='new-balanced'; Args='--balanced --scan-seconds 5'; Exe=$current},
+        @{Name='baseline-no-ble'; Args='--no-ble'; Exe=$previous},
+        @{Name='new-no-ble'; Args='--no-ble'; Exe=$current}
+    )
+}
 if ($BuildComparison) {
     $r2r = Join-Path $PSScriptRoot 'publish-r2r\BatteryEngine.exe'
     if (-not (Test-Path -LiteralPath $r2r)) { throw 'Run BuildReadyToRun.ps1 first.' }

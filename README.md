@@ -44,3 +44,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -BuildCo
 ReadyToRun is framework-dependent, targets win-x64 by default (win-arm64 optional), and may download build packs. No trimming, Native AOT or changes to Bluetooth logic. It writes to `publish-r2r` separately, so normal `publish` remains available. The comparison interleaves four modes (normal/R2R, balanced/no BLE), profiles live scans without snapshot cache, and saves raw JSON and CSV. `OutsideEngineMs` includes overhead outside the internal timer, not pure JIT time. Compare reading completeness as well as time, CPU and peak RAM; no-BLE is a diagnostic control, not a full monitoring mode. R2R can increase binary size or RAM and is not guaranteed to win. Both builds require Windows testing. Previous fixtures unchanged.
 
 See https://learn.microsoft.com/dotnet/core/deploying/ready-to-run
+
+
+## v0.1.7: typed JSON experiment
+
+The 40-run v0.1.6 benchmark on the user's PC found 10/10 complete balanced results in both builds. R2R averaged 1489 ms external, 603 ms CPU, 67.49 MiB peak versus 1773 ms, 636 ms, 68.44 MiB normal. Median external was 1454 vs 1489 ms; BLE timing varied, so the mean difference is not a pure JIT measurement. Cache miss/hit was 1549/227 ms in one pair.
+
+Changes: typed source-generated JSON for main output, profiling, saved binding and cache key; structural reading equality rather than stringifying every reading for deduplication; no cache-key serialization when cache is disabled. Schema 2 stays unchanged, including optional performance and null fields. SnapshotCache still uses JsonNode; no Native AOT or trimming. New deterministic fixtures check equality and JSON shape. Cache key version changed; bindings unchanged.
+
+Build the new ReadyToRun variant with BuildReadyToRun.ps1. Compare with the already built v0.1.6 ReadyToRun variant using `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Benchmark.ps1 -BaselineFolder ..\MontereyBatteryEngine-v0.1.6 -Runs 10`. Both versions run with matching options and rotated order; no cache. No changes to BLE, GATT or identity heuristics. Windows compilation and performance of v0.1.7 are unverified in the authoring environment.
