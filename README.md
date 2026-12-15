@@ -1,4 +1,7 @@
-# Monterey Battery Engine v0.2.4 — vendor Bluetooth headsets
+# Monterey Battery Engine v0.2.4.1 — vendor Bluetooth headsets
+
+Hotfix v0.2.4.1: resolves CS0136 by renaming the scan-seconds pattern variable in Program.cs. No protocol behavior changes. Windows compilation and fixtures remain to be verified.
+
 
 Based on hardware-tested v0.2.3.3. Adds Samsung status decoding and Sony MDR battery-only RFCOMM sessions. These are experimental and opt-in. See COMPATIBILITY.md for the complete explicit allowlists and conditional generic support.
 

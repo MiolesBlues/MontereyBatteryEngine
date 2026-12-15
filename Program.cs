@@ -248,7 +248,7 @@ static class Program
             }catch(Exception e){Console.Error.WriteLine("Binding update failed: "+e.Message);return 1;}
         }
         if(!explicitBinding&&!ignore&&LoadBinding() is AppleBinding saved){model=saved.Model;appleDevice=saved.Address;}
-        int seconds=5;if(Opt("--scan-seconds") is string t && (!int.TryParse(t,out seconds)||seconds<1||seconds>30)){Console.Error.WriteLine("--scan-seconds must be 1..30");return 2;}
+        int seconds=5;if(Opt("--scan-seconds") is string scanSecondsArg && (!int.TryParse(scanSecondsArg,out seconds)||seconds<1||seconds>30)){Console.Error.WriteLine("--scan-seconds must be 1..30");return 2;}
         bool adaptive=args.Contains("--adaptive");
         bool profile=args.Contains("--profile");
         int cacheSeconds=0;
@@ -264,7 +264,7 @@ static class Program
         catch(Exception e){Console.Error.WriteLine("Cannot acquire scan lock: "+e.Message);return 1;}
         if(scanLock==null){Console.Error.WriteLine("Battery Engine is busy; retry later");return 3;}
         using var lease=scanLock;
-        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.4",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets")),EngineJson.Default.CacheKey):"";
+        var cacheKey=cacheSeconds>0?JsonSerializer.Serialize(new CacheKey("0.2.4.1",seconds,adaptive,model,appleDevice,args.Contains("--no-ble"),args.Contains("--no-gatt"),args.Contains("--passive-ble"),args.Contains("--connected-only"),smart,hybrid,args.Contains("--logitech"),args.Contains("--usb-headsets"),args.Contains("--gamepads"),args.Contains("--xinput"),args.Contains("--samsung-buds"),args.Contains("--sony-headsets")),EngineJson.Default.CacheKey):"";
         if(!refresh && cacheSeconds>0 && SnapshotCache.TryRead(cacheKey,cacheSeconds,DateTimeOffset.UtcNow,out var cached)){Console.WriteLine(cached);return 0;}
         var perf=profile?new Perf():null;
         var history=smart?ProviderHistory.Load(historyPath,errors.Enqueue):null;
