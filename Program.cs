@@ -14,6 +14,24 @@ static class Program
     record Endpoint(string Id,string Name,string Address,bool LE,bool? Connected,Guid? ContainerId);
     record Device(string Id,string Name,string Kind,bool? Connected,string Status,Reading? Reading,Reading[] Alternatives,string[]? Addresses=null,Guid? ContainerId=null);
     record Advertisement(string Address,Reading Reading,DateTimeOffset At);
+    record AppleBinding(string Model,string Address);
+    static string BindingPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MontereyBatteryEngine","apple-binding.json");
+    static bool ValidBinding(AppleBinding? b) => b!=null && b.Model!=null && Regex.IsMatch(b.Model,"^[0-9A-F]{4}$") && b.Address!=null && Address(b.Address)==b.Address;
+    static AppleBinding? LoadBinding(){
+        if(!File.Exists(BindingPath))return null;
+        try{var b=JsonSerializer.Deserialize<AppleBinding>(File.ReadAllText(BindingPath),json);if(!ValidBinding(b))throw new FormatException("Invalid model or address");return b;}
+        catch(Exception e){errors.Enqueue($"Apple binding ignored: {e.Message}");return null;}
+    }
+    static void SaveBinding(AppleBinding b){
+        Directory.CreateDirectory(Path.GetDirectoryName(BindingPath)!);
+        var temp=BindingPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{File.WriteAllText(temp,JsonSerializer.Serialize(b,json));File.Move(temp,BindingPath,true);}
+        finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    static void BindingSelfTest(){
+        var b=new AppleBinding("202D","020000000001");
+        if(!ValidBinding(b)||JsonSerializer.Deserialize<AppleBinding>(JsonSerializer.Serialize(b,json),json)!=b||ValidBinding(new AppleBinding("XYZ","020000000001"))||ValidBinding(new AppleBinding("202D","invalid")))throw new Exception("Binding fixture failed");
+    }
     static readonly ConcurrentQueue<string> errors=new();
     static readonly JsonSerializerOptions json=new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true};
     static string? Address(string? x){if(x==null)return null;var a=x.Replace(":","").Replace("-","").ToUpperInvariant();return Regex.IsMatch(a,"^[0-9A-F]{12}$")?a:null;}
@@ -106,11 +124,22 @@ static class Program
     }
     static async Task<int> Main(string[] args)
     {
-        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();Console.WriteLine("Parser and identity fixtures passed");return 0;}
-        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--apple-model 202D --apple-device 020000000001] [--self-test]");return 0;}
+        if(args.Contains("--self-test")){Protocol.SelfTest();Identity.SelfTest();MergeSelfTest();BindingSelfTest();Console.WriteLine("Parser, identity and binding fixtures passed");return 0;}
+        if(args.Contains("--help")){Console.WriteLine("BatteryEngine [--scan-seconds 5] [--no-ble] [--no-gatt] [--apple-model 202D --apple-device 020000000001] [--connected-only] [--save-binding | --clear-binding | --no-saved-binding] [--self-test]");return 0;}
         string? Opt(string k){int i=Array.IndexOf(args,k);return i>=0&&i+1<args.Length?args[i+1]:null;}
         var model=Opt("--apple-model")?.ToUpperInvariant();var appleDevice=Address(Opt("--apple-device"));
-        if((model!=null||Opt("--apple-device")!=null)&&(appleDevice==null||model==null||!Regex.IsMatch(model,"^[0-9A-F]{4}$"))){Console.Error.WriteLine("Supply both --apple-model HEX4 and --apple-device HEX12");return 2;}
+        bool explicitBinding=args.Contains("--apple-model")||args.Contains("--apple-device");
+        bool save=args.Contains("--save-binding"),clear=args.Contains("--clear-binding"),ignore=args.Contains("--no-saved-binding");
+        if(explicitBinding && (model==null||appleDevice==null||!ValidBinding(new(model,appleDevice)))){Console.Error.WriteLine("Supply both --apple-model HEX4 and --apple-device HEX12");return 2;}
+        if((save && (!explicitBinding||clear||ignore)) || (clear && (explicitBinding||ignore))){Console.Error.WriteLine("--save-binding requires an explicit model and address; --clear-binding is separate");return 2;}
+        if(clear||save){
+            try{
+                if(clear){File.Delete(BindingPath);Console.WriteLine("Saved Apple binding cleared");}
+                else{SaveBinding(new(model!,appleDevice!));Console.WriteLine("Saved Apple binding: "+BindingPath);}
+                return 0;
+            }catch(Exception e){Console.Error.WriteLine("Binding update failed: "+e.Message);return 1;}
+        }
+        if(!explicitBinding&&!ignore&&LoadBinding() is AppleBinding saved){model=saved.Model;appleDevice=saved.Address;}
         int seconds=5;if(Opt("--scan-seconds") is string t && (!int.TryParse(t,out seconds)||seconds<1||seconds>30)){Console.Error.WriteLine("--scan-seconds must be 1..30");return 2;}
         var devices=new List<Device>();var local=Native.Laptop();if(local!=null)devices.Add(new("system:battery","Computer","computer",true,"reported",local,Array.Empty<Reading>()));
         var scan=args.Contains("--no-ble")?Task.FromResult(Array.Empty<Advertisement>()):Scan(seconds);
@@ -145,6 +174,7 @@ static class Program
         }
         devices.AddRange(MergeBluetooth(bluetooth));
         devices.AddRange(Controllers());
+        if(args.Contains("--connected-only"))devices.RemoveAll(d=>d.Connected!=true);
         Console.WriteLine(JsonSerializer.Serialize(new{schemaVersion=2,observedAt=DateTimeOffset.UtcNow,devices,diagnostics=errors.ToArray()},json));
         return 0;
     }
