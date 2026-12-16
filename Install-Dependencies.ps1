@@ -2,8 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Native,
-    [switch]$Build,
-    [switch]$UseExistingSdk
+    [switch]$Build
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess -or
@@ -85,11 +84,8 @@ Push-Location $PSScriptRoot
 try {
     Refresh-ProcessPath
     $sdks = @(Get-SdkLines)
-    $existing = @($sdks | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge 8 })
-    $lts = @($sdks | Where-Object { $_ -match '^10\.' })
-    if ($UseExistingSdk -and $existing.Count -gt 0) {
-        Write-Host 'Using existing .NET SDK (8+).'
-    } elseif ($lts.Count -eq 0) {
+    $lts = @($sdks | Where-Object { $_ -match '^10\.0\.\d+\s+\[' })
+    if ($lts.Count -eq 0) {
         Install-Package 'Microsoft.DotNet.SDK.10'
     }
     $dotnet = Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue
@@ -97,8 +93,7 @@ try {
     $sdk = & $dotnet.Source --version
     if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^(\d+)\.') { throw 'No usable .NET SDK selected. Check dotnet --list-sdks and global.json.' }
     $major = [int]$Matches[1]
-    if ($major -lt 8 -or (-not $UseExistingSdk -and $major -lt 10)) { throw "Unexpected active SDK $sdk. Check PATH/global.json or explicitly use -UseExistingSdk." }
-    if ($major -ne 10) { Write-Warning "Active SDK is $sdk, not .NET 10 LTS. The build scripts follow the active SDK; 8/9 are out of support." }
+    if ($major -ne 10) { throw "Unexpected active SDK $sdk. Check PATH and global.json; .NET 10 is required." }
     Write-Host "Active .NET SDK: $sdk"
     $cmake = $null
     if ($Native) {

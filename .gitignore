@@ -37,3 +37,5 @@ provider-history*.json
 *.local.json
 .env
 .env.*
+
+/publish-self-contained-*/

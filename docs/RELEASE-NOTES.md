@@ -1,3 +1,11 @@
+# v0.2.8 — .NET 10 LTS migration (pending release validation)
+
+On 16 December 2026, the v0.2.7 Git checkout passed standard publish, ReadyToRun publish, all deterministic fixtures and direct snapshot publication using SDK 10.0.405 and target `net10.0-windows10.0.19041.0`. Live system power, iPhone GATT/PnP and Apple BLE readings were returned. DualSense sent no input reports, so its live battery reading was unavailable; AAP transport was not present and BLE fallback worked. Other vendor devices were not available for hardware validation. No raw device identifiers are included.
+
+This migration sets the default TFM and SDK policy to stable .NET 10, adds optional self-contained ReadyToRun publishing and a Windows CI workflow. It does not change protocol parsers, schema v2 or the native event bridge. The new scripts, CI and self-contained publish still need execution on Windows; no release tag is created yet.
+
+---
+
 # Monterey Battery Engine v0.2.7 — native event bridge integration kit
 
 > **Repository status (15 December 2026):** The original v0.2.7 C# engine, its self-test fixtures, native MSVC static-library build, and direct JSON publication were verified on Windows. The C++ bridge is not yet linked into Monterey Core; live event delivery and silent end-to-end operation remain unverified. The current repository imports all saved release snapshots with privacy-sanitized test data. These sanitized sources have not been rebuilt here. See [history](../HISTORY.md), [compatibility](../COMPATIBILITY.md), and [native integration](../native/INTEGRATION.md).

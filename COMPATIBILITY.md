@@ -1,3 +1,7 @@
+# v0.2.8 — platform migration
+
+No new device protocols. Managed .NET 10 validation confirmed system power, GATT/PnP and Apple BLE readings; DualSense live reading and Apple AAP transport remain unverified in that test. See [release notes](docs/RELEASE-NOTES.md).
+
 # Monterey Battery Engine v0.2.7 — compatibility inventory
 
 No new hardware protocols; v0.2.7 adds native event bridge source and direct snapshot publication. The 13 existing providers are unchanged.

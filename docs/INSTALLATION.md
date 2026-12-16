@@ -32,14 +32,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Dependencies.p
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Dependencies.ps1 -Native -Build
 ```
 
-The script uses WinGet only when missing tools need installation. It defaults to .NET 10 SDK, detects VS 2022 MSVC and a compatible Windows SDK when `-Native` is selected, and finds bundled CMake before considering a standalone install (3.21+ for the VS 2022 generator). It adds missing C++ components to an existing VS 2022 instance or installs Build Tools if none exists. Installer dialogs, administrator approval, internet access and a reboot may be required. Rerun after completing a requested restart. `-UseExistingSdk` retains an already installed SDK 8 or newer; .NET 8/9 are out of support and are not recommended for new releases. No SDK is uninstalled. Existing SDK selection still follows `dotnet --version`.
+The script uses WinGet only when missing tools need installation. It defaults to .NET 10 SDK, detects VS 2022 MSVC and a compatible Windows SDK when `-Native` is selected, and finds bundled CMake before considering a standalone install (3.21+ for the VS 2022 generator). It adds missing C++ components to an existing VS 2022 instance or installs Build Tools if none exists. Installer dialogs, administrator approval, internet access and a reboot may be required. Rerun after completing a requested restart. The script reuses an installed stable .NET 10 SDK; older SDKs may remain installed but are not used to build this version. No SDK is uninstalled. SDK selection follows `global.json`.
 
 `-Build` runs the existing ReadyToRun publish and fixtures (including NuGet restore), and with `-Native` also configures and builds the C++ static library. The script locates CMake by full executable path, without permanently changing PATH. It does not install MagicAAP, create scheduled tasks, start a service, change security policies globally or integrate the bridge into a host. The helper is an unvalidated Windows installer as of this documentation update; the manual steps below remain available.
 
 ### Install tools
 
 - Install Git for Windows if cloning a Git repository: [git-scm.com/download/win](https://git-scm.com/download/win).
-- Install a serviced [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (recommended for new builds; original project validation was with SDK 9.0.321). See [dependency details](DEPENDENCIES.md) for support and target selection.
+- Install a serviced [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (SDK 10.0.405 validated on Windows). See [dependency details](DEPENDENCIES.md) for support and target selection.
 - Use Windows PowerShell 5.1 or a compatible Windows shell. The commands below explicitly invoke Windows PowerShell for the provided scripts.
 
 Check the installed tools from a fresh terminal:
@@ -66,7 +66,7 @@ Confirm that `BatteryEngine.csproj`, `BuildReadyToRun.ps1` and `native\CMakeList
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
 ```
 
-The script selects the major version of the active SDK, restores packages, publishes Release to `publish-r2r\` and runs `--self-test`. It stops on restore, publish or fixture failure. Internet access or a populated NuGet cache is needed for restore. ExecutionPolicy Bypass applies to this process only; use it for trusted scripts, not as a global security-policy change. Group Policy can still prevent script execution.
+The script selects .NET 10 via `global.json`, restores packages, publishes Release to `publish-r2r\` and runs `--self-test`. It stops on restore, publish or fixture failure. Internet access or a populated NuGet cache is needed for restore. ExecutionPolicy Bypass applies to this process only; use it for trusted scripts, not as a global security-policy change. Group Policy can still prevent script execution.
 
 To build the non-ReadyToRun alternative:
 
@@ -74,7 +74,13 @@ To build the non-ReadyToRun alternative:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
 ```
 
-Output: `publish\`. The following examples use the ReadyToRun directory.
+Output: `publish\`. To build an optional self-contained package, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1 -SelfContained
+```
+
+Output: `publish-self-contained-win-x64\`. This option bundles the runtime and is pending validation. The following examples use the framework-dependent ReadyToRun directory.
 
 ```powershell
 .\publish-r2r\BatteryEngine.exe --help
@@ -141,7 +147,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BatteryRefreshTask.ps1
 Get-ScheduledTask -TaskName 'MontereyBatteryRefresh-*' -ErrorAction SilentlyContinue
 ```
 
-- To uninstall a standalone CLI, stop any host that launches it, remove any old task, then delete the installed application directory. For an integrated host, remove/disable the subsystem through the host's own uninstaller or configuration. There is no separate v0.2.7 installer or service.
+- To uninstall a standalone CLI, stop any host that launches it, remove any old task, then delete the installed application directory. For an integrated host, remove/disable the subsystem through the host's own uninstaller or configuration. There is no separate runtime installer or service.
 - User data lives under `%LOCALAPPDATA%\MontereyBatteryEngine`. Leave it intact to preserve bindings and provider history; remove that directory only if you explicitly want to erase these settings and cached data and all writers have stopped. Never remove lock files while scans are active. No driver is removed by these steps.
 
 ## 5. Troubleshooting

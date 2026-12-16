@@ -39,8 +39,8 @@ References: [Microsoft: Devices in containers on Windows](https://learn.microsof
 
 ## Recommended future release workflow
 
-1. Choose and pin a serviced .NET SDK/target and a Windows MSVC build environment. The current repository does not pin an SDK with `global.json`.
-2. Add a Windows GitHub Actions workflow for managed build, `--self-test` and native static-library compilation. Publish complete CLI output as a build artifact. This is a recommendation, not an installed CI workflow.
-3. Decide whether to distribute framework-dependent ZIPs or a separately tested self-contained Windows x64 release. Record runtime requirements and checksums. No installer is included today.
+1. Choose and pin a serviced .NET SDK/target and a Windows MSVC build environment. The repository now restricts SDK selection to stable .NET 10 with `global.json`.
+2. The new Windows GitHub Actions workflow is configured for managed build, `--self-test`, native static-library compilation and complete build artifacts. The first run is pending.
+3. Validate both framework-dependent and self-contained Windows x64 artifacts before creating a public release; record runtime requirements and checksums. No runtime installer is included today.
 4. Validate hardware and desktop behavior on a physical Windows machine. Hosted CI may exercise compilation and deterministic fixtures, but cannot demonstrate real paired Bluetooth/HID access, sleep/resume or widget behavior on a user's PC.
 5. Review project licensing and third-party obligations before public redistribution; do not publish personal device data.

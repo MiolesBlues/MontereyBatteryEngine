@@ -1,0 +1,53 @@
+name: Windows build and fixtures
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: SDK information
+        run: dotnet --info
+      - name: Managed build and fixtures
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1
+      - name: Framework-dependent ReadyToRun and fixtures
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+      - name: Self-contained ReadyToRun and fixtures
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1 -SelfContained
+      - name: Native static library
+        run: |
+          cmake -S native -B native-build -G 'Visual Studio 17 2022' -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Native configure failed' }
+          cmake --build native-build --config Release
+          if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BatteryEngine-win-x64-framework-dependent
+          path: publish-r2r/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BatteryEngine-win-x64-self-contained
+          path: publish-self-contained-win-x64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MontereyBatteryEventBridge-win-x64
+          path: |
+            native-build/Release/MontereyBatteryEventBridge.lib
+            native/BatteryEventBridge.hpp
+            native/INTEGRATION.md
+          if-no-files-found: error
