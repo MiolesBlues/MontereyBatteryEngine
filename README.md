@@ -6,14 +6,16 @@ A Windows battery telemetry engine for Monterey Core and other desktop consumers
 
 ## Quick start (Windows x64)
 
-Install a supported .NET SDK (10 LTS recommended for new builds; see [tested versions and dependencies](docs/DEPENDENCIES.md)). Open PowerShell in this repository's root. For a fresh Git checkout, clone the repository first; for the local Git archive, simply extract it.
+Open PowerShell in this repository's root. The setup helper installs .NET 10 SDK if needed (see [tested versions and dependencies](docs/DEPENDENCIES.md)). For a fresh Git checkout, clone the repository first; for the local Git archive, simply extract it.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Dependencies.ps1 -Build
 .\publish-r2r\BatteryEngine.exe --hybrid --connected-only
 ```
 
-The build script restores NuGet packages, publishes a framework-dependent ReadyToRun application and runs all built-in fixtures. The scan prints JSON to stdout. Add optional hardware providers only as needed:
+For both the managed engine and native C++ bridge, add `-Native` to the installer command. Existing tools are detected first. See [automated setup](docs/INSTALLATION.md#automated-setup) for options and limitations.
+
+The installer invokes the existing build script, which restores NuGet packages, publishes a framework-dependent ReadyToRun application and runs all built-in fixtures. The scan prints JSON to stdout. Add optional hardware providers only as needed:
 
 ```powershell
 .\publish-r2r\BatteryEngine.exe --hybrid --connected-only --logitech --usb-headsets --gamepads --vendor-headsets --profile

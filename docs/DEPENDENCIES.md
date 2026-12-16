@@ -2,6 +2,8 @@
 
 Applies to v0.2.7 source and its documentation-only Git updates. Requirements are taken from `BatteryEngine.csproj`, `Build.ps1`, `BuildReadyToRun.ps1`, `native/CMakeLists.txt` and the Windows APIs used in the source.
 
+For automated developer setup, use [`Install-Dependencies.ps1`](../Install-Dependencies.ps1) as described in [Installation](INSTALLATION.md#automated-setup). WinGet is needed only for missing packages; it is not a runtime dependency. The helper targets Windows x64 and VS 2022 for the native build, which requires CMake 3.21+ for that generator.
+
 ## 1. Choose what you are installing
 
 | Dependency | Run a prebuilt CLI | Build CLI from source | Build/integrate native bridge |

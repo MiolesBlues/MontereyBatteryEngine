@@ -20,6 +20,22 @@ The first command verifies deterministic fixtures; the second reads live data. N
 
 ## 2. Build from source
 
+### Automated setup
+
+From the repository root in 64-bit Windows PowerShell on Windows x64:
+
+```powershell
+# Install/check managed build prerequisites only
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Dependencies.ps1
+
+# Install/check managed and native prerequisites, then build both
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Dependencies.ps1 -Native -Build
+```
+
+The script uses WinGet only when missing tools need installation. It defaults to .NET 10 SDK, detects VS 2022 MSVC and a compatible Windows SDK when `-Native` is selected, and finds bundled CMake before considering a standalone install (3.21+ for the VS 2022 generator). It adds missing C++ components to an existing VS 2022 instance or installs Build Tools if none exists. Installer dialogs, administrator approval, internet access and a reboot may be required. Rerun after completing a requested restart. `-UseExistingSdk` retains an already installed SDK 8 or newer; .NET 8/9 are out of support and are not recommended for new releases. No SDK is uninstalled. Existing SDK selection still follows `dotnet --version`.
+
+`-Build` runs the existing ReadyToRun publish and fixtures (including NuGet restore), and with `-Native` also configures and builds the C++ static library. The script locates CMake by full executable path, without permanently changing PATH. It does not install MagicAAP, create scheduled tasks, start a service, change security policies globally or integrate the bridge into a host. The helper is an unvalidated Windows installer as of this documentation update; the manual steps below remain available.
+
 ### Install tools
 
 - Install Git for Windows if cloning a Git repository: [git-scm.com/download/win](https://git-scm.com/download/win).
