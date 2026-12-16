@@ -55,4 +55,4 @@ Read `%LOCALAPPDATA%\MontereyBatteryEngine\batteries.json` once per publication 
 - Verify previous snapshot survives failed publication, read handles do not block replacement, and no new scheduled tasks or drivers are created.
 - Sony Enhanced remains opt-in only. AAP is not mandatory. Report any missing readings honestly.
 
-Native C++ and Windows runtime behavior have not been compiled or executed in the authoring environment. C# provider logic is unchanged; native integration requires the actual Core lifecycle glue and tests above.
+The original v0.2.7 C# and native static library were compiled successfully on a Windows x64 test machine. The sanitized Git import has not been rebuilt, and linking into Core, live event delivery and silent runtime behavior have not been tested. Native integration requires the actual Core lifecycle glue and tests above. See [installation](../docs/INSTALLATION.md) and [dependencies](../docs/DEPENDENCIES.md).
