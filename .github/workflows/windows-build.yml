@@ -1,6 +1,8 @@
 name: Windows build and fixtures
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -33,21 +35,64 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native configure failed' }
           cmake --build native-build --config Release
           if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
+      - name: Package and test extracted release assets
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if ($env:RELEASE_TAG) {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Package-Release.ps1 -Tag $env:RELEASE_TAG
+          } else {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Package-Release.ps1
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed' }
       - uses: actions/upload-artifact@v7
         with:
-          name: BatteryEngine-win-x64-framework-dependent
-          path: publish-r2r/
+          name: MontereyBatteryEngine-release-assets
+          path: out/release-assets/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+          compression-level: 0
+          retention-days: 14
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v7
         with:
-          name: BatteryEngine-win-x64-self-contained
-          path: publish-self-contained-win-x64/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: MontereyBatteryEventBridge-win-x64
-          path: |
-            native-build/Release/MontereyBatteryEventBridge.lib
-            native/BatteryEventBridge.hpp
-            native/INTEGRATION.md
-          if-no-files-found: error
+          name: MontereyBatteryEngine-release-assets
+          path: release-assets
+      - name: Verify and create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          AUTO_PUBLISH: ${{ vars.MONTEREY_AUTO_PUBLISH }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd release-assets
+          assets=("MontereyBatteryEngine-$RELEASE_TAG-win-x64-framework-dependent.zip"
+                  "MontereyBatteryEngine-$RELEASE_TAG-win-x64-self-contained.zip"
+                  "MontereyBatteryEventBridge-$RELEASE_TAG-win-x64.zip"
+                  "SHA256SUMS.txt")
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          sha256sum --strict -c SHA256SUMS.txt
+          # Never replace assets or mutate an existing release on retry.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it in GitHub before retrying." >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --draft \
+            --generate-notes --title "Monterey Battery Engine $RELEASE_TAG"
+          if [[ "$AUTO_PUBLISH" == 'true' ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false
+          else
+            echo 'Draft created. Review licenses, notes and assets, then publish in GitHub.'
+          fi

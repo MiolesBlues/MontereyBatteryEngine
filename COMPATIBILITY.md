@@ -1,3 +1,7 @@
+# v0.2.9 — release automation
+
+No new device protocols or hardware coverage claims. v0.2.8 self-contained publication and fixtures passed; v0.2.9 release packaging and CI are pending execution. See [release notes](docs/RELEASE-NOTES.md).
+
 # v0.2.8 — platform migration
 
 No new device protocols. Managed .NET 10 validation confirmed system power, GATT/PnP and Apple BLE readings; DualSense live reading and Apple AAP transport remain unverified in that test. See [release notes](docs/RELEASE-NOTES.md).

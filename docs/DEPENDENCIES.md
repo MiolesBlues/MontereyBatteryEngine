@@ -1,6 +1,6 @@
 # Dependencies and supported environment
 
-Applies to v0.2.8 development source. Requirements are taken from `BatteryEngine.csproj`, `Build.ps1`, `BuildReadyToRun.ps1`, `native/CMakeLists.txt` and the Windows APIs used in the source.
+Applies to v0.2.9 development source. Requirements are taken from `BatteryEngine.csproj`, `Build.ps1`, `BuildReadyToRun.ps1`, `native/CMakeLists.txt` and the Windows APIs used in the source.
 
 For automated developer setup, use [`Install-Dependencies.ps1`](../Install-Dependencies.ps1) as described in [Installation](INSTALLATION.md#automated-setup). WinGet is needed only for missing packages; it is not a runtime dependency. The helper targets Windows x64 and VS 2022 for the native build, which requires CMake 3.21+ for that generator.
 
@@ -39,7 +39,7 @@ The single explicit package reference is [HidSharp 2.6.4](https://www.nuget.org/
 
 By default, `BuildReadyToRun.ps1` sets `SelfContained=false`, `PublishReadyToRun=true` and `PublishTrimmed=false`. ReadyToRun precompiles some managed code, but does **not** make an executable self-contained. Copy the entire publish directory, including DLLs, `.deps.json` and `.runtimeconfig.json`. A matching runtime must be available unless the release was explicitly built and validated as self-contained.
 
-The SDK policy is .NET 10 LTS. `global.json` sets a minimum 10.0.100 SDK, allows newer feature bands and servicing patches within 10.0, and excludes prerelease SDKs. The build scripts use a fixed .NET 10 target. For an exact reproduction record `dotnet --version`; the policy is intentionally not an exact SDK patch pin. See [SDK selection](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json). The optional `-SelfContained` switch publishes to a separate architecture-specific directory with the runtime included. This new packaging path has not yet been run on Windows. Keep runtime bundles updated for security servicing.
+The SDK policy is .NET 10 LTS. `global.json` sets a minimum 10.0.100 SDK, allows newer feature bands and servicing patches within 10.0, and excludes prerelease SDKs. The build scripts use a fixed .NET 10 target. For an exact reproduction record `dotnet --version`; the policy is intentionally not an exact SDK patch pin. See [SDK selection](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json). The optional `-SelfContained` switch publishes to a separate architecture-specific directory with the runtime included. Self-contained publishing and fixtures passed on Windows for v0.2.8 with SDK 10.0.405. The v0.2.9 ZIP packaging workflow remains unvalidated. Keep runtime bundles updated for security servicing.
 
 `win-x64` is the default ReadyToRun RID. The script also accepts `win-arm64`, but it executes its published test binary on the build host; that architecture must be runnable there. ARM64 operation, HID compatibility and Core linking are not validated.
 

@@ -29,6 +29,11 @@ This Git history was reconstructed on 2026-12-15 from the saved versioned source
 | `v0.2.6` | Add scheduled refresh and event hints | `MontereyBatteryEngine-v0.2.6.zip` | 21 |
 | `v0.2.7` | Add native C++ event bridge and direct snapshot publishing | `MontereyBatteryEngine-v0.2.7.zip` | 26 |
 
+## Development after the archive import
+
+- v0.2.8: .NET 10 LTS, Windows CI and self-contained publication; Windows self-contained build and fixtures confirmed.
+- v0.2.9: release packaging, SHA-256 checksums and tag-triggered draft releases. These are ordinary Git development commits, not reconstructed historical archives. Tags are created by the maintainer after validation.
+
 ## Import scope and privacy
 
 Source ZIPs were imported in version order, not regenerated from the latest code. The tags preserve historical code, including known bugs fixed by later releases. The source trees are not byte-identical to the original ZIPs: Bluetooth MACs and device-specific ContainerId test values were replaced with synthetic values, device-name examples were anonymized, and the unused 19-byte tail of captured Apple advertisements was zeroed while retaining the eight bytes used by the decoder. Protocol UUIDs and the public Samsung/AAP fixtures were not altered. Documentation examples use placeholder addresses. No personal diagnostic logs, raw benchmark exports, saved bindings, compiled binaries or local configuration were included. The original source archives are not embedded.

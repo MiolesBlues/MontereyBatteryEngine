@@ -1,4 +1,4 @@
-# CLI reference (v0.2.8; unchanged schema and flags)
+# CLI reference (v0.2.9; unchanged schema and flags)
 
 Run `BatteryEngine.exe --help` for the exact command list. Examples below assume a PowerShell session in the publish directory.
 

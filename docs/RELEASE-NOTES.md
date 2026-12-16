@@ -1,8 +1,20 @@
+# v0.2.9 — release automation (pending release validation)
+
+- Package framework-dependent and self-contained Windows x64 CLI builds and the native MSVC x64 bridge into separate ZIPs.
+- Validate required files, project/tag agreement and managed assembly version; re-extract each ZIP and execute both CLI fixture suites.
+- Generate SHA256SUMS.txt and upload the release assets as one workflow artifact.
+- Create a draft release on matching version-tag pushes only after the build and package job succeeds. Optional automatic public publication is explicitly enabled by a repository variable. Existing releases are never overwritten by the workflow.
+- Add CI badge, installation instructions and the maintainer release guide. No provider or JSON schema changes. The cache version is advanced with the project version.
+
+The packaging script and GitHub Actions workflow have not yet been executed on Windows/GitHub. No new hardware validation or release tag is claimed.
+
+---
+
 # v0.2.8 — .NET 10 LTS migration (pending release validation)
 
 On 16 December 2026, the v0.2.7 Git checkout passed standard publish, ReadyToRun publish, all deterministic fixtures and direct snapshot publication using SDK 10.0.405 and target `net10.0-windows10.0.19041.0`. Live system power, iPhone GATT/PnP and Apple BLE readings were returned. DualSense sent no input reports, so its live battery reading was unavailable; AAP transport was not present and BLE fallback worked. Other vendor devices were not available for hardware validation. No raw device identifiers are included.
 
-This migration sets the default TFM and SDK policy to stable .NET 10, adds optional self-contained ReadyToRun publishing and a Windows CI workflow. It does not change protocol parsers, schema v2 or the native event bridge. The new scripts, CI and self-contained publish still need execution on Windows; no release tag is created yet.
+This migration sets the default TFM and SDK policy to stable .NET 10, adds optional self-contained ReadyToRun publishing and a Windows CI workflow. It does not change protocol parsers, schema v2 or the native event bridge. The v0.2.8 self-contained publish and fixtures were subsequently confirmed on Windows with SDK 10.0.405. CI execution and the self-contained live hardware test were not provided.
 
 ---
 

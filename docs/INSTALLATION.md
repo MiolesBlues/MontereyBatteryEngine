@@ -4,9 +4,9 @@ Choose one path: **run a prebuilt CLI**, **build the CLI**, or **build and integ
 
 ## 1. Run a prebuilt release
 
-A prebuilt release is a future distribution option; this source repository does not contain published binaries or claim an existing downloadable GitHub Release.
+The release workflow prepares complete Windows x64 ZIPs. See [GitHub Releases](https://github.com/MiolesBlues/MontereyBatteryEngine/releases) for published assets when available; the source tree does not contain binaries. See [release automation](RELEASING.md) for asset names and SHA-256 verification.
 
-1. Obtain a trusted, complete `publish-r2r` (or `publish`) directory for your architecture.
+1. Download the self-contained ZIP (recommended), or the framework-dependent ZIP if .NET 10 Runtime is already installed. Download `SHA256SUMS.txt` and verify the chosen ZIP before extraction.
 2. Install the matching serviced .NET Runtime from [Microsoft](https://dotnet.microsoft.com/download/dotnet), unless the artifact is explicitly self-contained. Check its `BatteryEngine.runtimeconfig.json` for the target framework; match the architecture too.
 3. Extract the entire directory to a stable location, for example `%LOCALAPPDATA%\Monterey\BatteryEngine`. Keep the executable, DLLs and JSON manifests together.
 4. Open PowerShell in that directory and run:
@@ -80,7 +80,7 @@ Output: `publish\`. To build an optional self-contained package, run:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildReadyToRun.ps1 -SelfContained
 ```
 
-Output: `publish-self-contained-win-x64\`. This option bundles the runtime and is pending validation. The following examples use the framework-dependent ReadyToRun directory.
+Output: `publish-self-contained-win-x64\`. This option bundles the runtime. v0.2.8 self-contained publication and built-in fixtures passed on Windows; physical self-contained operation still needs testing. The following examples use the framework-dependent ReadyToRun directory.
 
 ```powershell
 .\publish-r2r\BatteryEngine.exe --help
